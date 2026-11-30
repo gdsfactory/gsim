@@ -156,8 +156,8 @@ def _folded_mesh_message(reports: dict[str, _FoldReport], scale: float) -> str:
         parts = []
         if len(report.folded_midpoints):
             parts.append(
-                f"{_plural(len(report.folded_midpoints), 'edge')} with both "
-                f"triangles on the same side, {where(report.folded_midpoints[0])}"
+                f"{_plural(len(report.folded_midpoints), 'edge')} where "
+                f"triangles overlap, {where(report.folded_midpoints[0])}"
             )
         if len(report.degenerate_centroids):
             parts.append(
@@ -189,7 +189,12 @@ def _region_mesh(
     return xy, triangles
 
 
-def _install_region_couples(devsim: Any, device: str, region: str) -> None:
+def _install_region_couples(
+    devsim: Any,
+    device: str,
+    region: str,
+    mesh: tuple[NDArray[np.float64], NDArray[np.int64]],
+) -> None:
     """Store a Region's signed edge couples and node volumes as DEVSIM models.
 
     The couple of an edge is the sum, over the Region's triangles holding
@@ -199,8 +204,15 @@ def _install_region_couples(devsim: Any, device: str, region: str) -> None:
     of ``couple * length / 4``; per triangle these add up to its area.
     DEVSIM's own ``EdgeCouple`` and ``NodeVolume`` take ``|cot(theta)|``,
     which differs on every obtuse triangle.
+
+    Args:
+        devsim: The DEVSIM module.
+        device: DEVSIM device name.
+        region: Region name.
+        mesh: The Region's node coordinates and triangles, as returned by
+            :func:`_region_mesh`.
     """
-    xy, triangles = _region_mesh(devsim, device, region)
+    xy, triangles = mesh
     devsim.edge_from_node_model(device=device, region=region, node_model="node_index")
     ends = np.column_stack(
         [
@@ -264,15 +276,16 @@ def _install_signed_couples(devsim: Any, device: str, regions: Iterable[str]) ->
     """
     regions = list(regions)
     reports = {}
+    meshes = {}
     for region in regions:
-        xy, triangles = _region_mesh(devsim, device, region)
-        report = _folded_mesh_report(xy, triangles)
+        meshes[region] = _region_mesh(devsim, device, region)
+        report = _folded_mesh_report(*meshes[region])
         if not report.clean:
             reports[region] = report
     if reports:
         raise ValueError(_folded_mesh_message(reports, scale=1.0 / UM_TO_CM))
     for region in regions:
-        _install_region_couples(devsim, device, region)
+        _install_region_couples(devsim, device, region, meshes[region])
     devsim.set_parameter(
         device=device, name="edge_couple_model", value=SIGNED_EDGE_COUPLE
     )

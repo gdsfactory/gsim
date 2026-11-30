@@ -130,7 +130,7 @@ def test_message_names_regions_counts_and_locations():
     assert "n_doped" not in message
     x, y = folded.folded_midpoints[0]
     assert (
-        f"  Region 'p_doped': 4 edges with both triangles on the same side, "
+        f"  Region 'p_doped': 4 edges where triangles overlap, "
         f"first at ({x:.3f}, {y:.3f}) um"
     ) in lines
     x, y = flat.degenerate_centroids[0]
@@ -145,3 +145,18 @@ def test_message_converts_cm_to_um():
     message = _folded_mesh_message({"lower": report}, scale=1e4)
     x, y = report.folded_midpoints[0] * 1e4
     assert f"({x:.3f}, {y:.3f}) um" in message
+
+
+def test_message_covers_edges_shared_by_three_triangles():
+    # Three triangles on edge (0, 0)-(1, 0): two on one side, one on the
+    # other. Only the count of triangles on the edge makes it folded.
+    pts = np.array([(0, 0), (1, 0), (0.3, 1), (0.7, 1), (0.5, -1)], dtype=float)
+    tris = np.array([(0, 1, 2), (0, 1, 3), (0, 1, 4)])
+    report = _folded_mesh_report(pts, tris)
+    assert len(report.folded_midpoints) == 1
+    x, y = report.folded_midpoints[0]
+    assert (x, y) == (0.5, 0.0)
+    message = _folded_mesh_message({"lower": report}, scale=1.0)
+    assert (
+        "  Region 'lower': 1 edge where triangles overlap, first at (0.500, 0.000) um"
+    ) in message.splitlines()

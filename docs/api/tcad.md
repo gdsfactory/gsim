@@ -268,6 +268,6 @@ flips their sign at that node. On a 1e17/1e17 cm⁻³ junction meshed with 640 t
   impact ionisation and no quantum correction.
 - Contacts, interfaces and insulators are declared, never inferred from the layer stack.
 - Signed couples need an unfolded mesh. Device setup raises `ValueError`, naming each Region and the location of its
-  first bad triangle, if any triangle of the Region overlaps its neighbour or has zero area. On such a mesh the node
-  volumes would add up to more than the Region's area and the results would be wrong; remesh the Region. Meshes made
-  by `sim.mesh()` have not shown either case.
+  first bad edge or triangle, if any triangle of the Region overlaps its neighbour or has zero area. On such a mesh the
+  node volumes would add up to more than the Region's area and the results would be wrong; remesh the Region. Meshes
+  made by `sim.mesh()` have not shown either case.

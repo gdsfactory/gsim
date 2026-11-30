@@ -165,7 +165,9 @@ def _devsim_device(mesh, kind: str) -> tuple[Any, str]:
     _release_gsim_devices(devsim)
     devsim.create_device(mesh=mesh_name, device=device)
     if kind == "signed":
-        _install_signed_couples(devsim, device, ["lower", "upper"])
+        # The clean Region comes first: nothing may be installed in it
+        # before the folded one is found.
+        _install_signed_couples(devsim, device, ["upper", "lower"])
     for region, permittivity in _PERMITTIVITY.items():
         devsim.set_parameter(
             device=device,
@@ -262,7 +264,11 @@ def _folded_copy(mesh):
 
 
 def test_folded_mesh_is_rejected_before_any_couple_is_installed(mesh):
-    from gsim.tcad.device import SIGNED_EDGE_COUPLE, _folded_mesh_report
+    from gsim.tcad.device import (
+        SIGNED_EDGE_COUPLE,
+        SIGNED_NODE_VOLUME,
+        _folded_mesh_report,
+    )
 
     pts, tris, labels = _folded_copy(mesh)
     # The copy is folded in lower and only there (numpy check, no DEVSIM).
@@ -273,11 +279,19 @@ def test_folded_mesh_is_rejected_before_any_couple_is_installed(mesh):
         from gsim.tcad.device import _install_signed_couples
 
         with pytest.raises(ValueError, match="Folded mesh") as excinfo:
-            _install_signed_couples(devsim, device, ["lower", "upper"])
+            # The clean Region comes first: nothing may be installed in it
+            # before the folded one is found.
+            _install_signed_couples(devsim, device, ["upper", "lower"])
         assert "Region 'lower'" in str(excinfo.value)
         assert "Region 'upper'" not in str(excinfo.value)
+        assert SIGNED_EDGE_COUPLE not in devsim.get_edge_model_list(
+            device=device, region="upper"
+        )
         assert devsim.get_parameter(device=device, name="edge_couple_model") != (
             SIGNED_EDGE_COUPLE
+        )
+        assert devsim.get_parameter(device=device, name="node_volume_model") != (
+            SIGNED_NODE_VOLUME
         )
     finally:
         devsim.delete_device(device=device)
