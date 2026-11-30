@@ -66,17 +66,114 @@ SIGNED_EDGE_COUPLE: str = "SignedEdgeCouple"
 SIGNED_NODE_VOLUME: str = "SignedNodeVolume"
 
 
-def _install_region_couples(devsim: Any, device: str, region: str) -> None:
-    """Store a Region's signed edge couples and node volumes as DEVSIM models.
+#: A triangle is zero-area when ``|cross| <= rtol * (longest edge)**2``; relative,
+#: so it does not depend on the unit of the coordinates (DEVSIM's are in cm).
+_DEGENERATE_RTOL: float = 1e-12
 
-    The couple of an edge is the sum, over the Region's triangles holding
-    it, of ``cot(theta) / 2`` times its length, ``theta`` the triangle's
-    angle opposite the edge: the weight of the P1 finite-element
-    Laplacian. Each triangle gives both ends of each of its edges a volume
-    of ``couple * length / 4``; per triangle these add up to its area.
-    DEVSIM's own ``EdgeCouple`` and ``NodeVolume`` take ``|cot(theta)|``,
-    which differs on every obtuse triangle.
+
+@dataclass(frozen=True)
+class _FoldReport:
+    """Folded edges and zero-area triangles of one Region's triangles.
+
+    Attributes:
+        folded_midpoints: ``(n, 2)`` midpoints of the folded edges.
+        degenerate_centroids: ``(m, 2)`` centroids of the zero-area triangles.
     """
+
+    folded_midpoints: NDArray[np.float64]
+    degenerate_centroids: NDArray[np.float64]
+
+    @property
+    def clean(self) -> bool:
+        """Whether the triangles have no fold and no zero area."""
+        return not (len(self.folded_midpoints) or len(self.degenerate_centroids))
+
+
+def _folded_mesh_report(
+    xy: NDArray[np.float64], triangles: NDArray[np.int64]
+) -> _FoldReport:
+    """Find the folded edges and zero-area triangles of a Region.
+
+    An edge is folded when two of the Region's triangles share it and both
+    opposite apexes lie on the same side of its line (they overlap), or
+    when more than two triangles share it. The rule never reads the node
+    order of a triangle, so clockwise, counter-clockwise and mixed
+    orientations all pass when the triangles do not overlap. A triangle has
+    zero area when ``|cross| <= 1e-12 * (longest edge)**2``.
+
+    Args:
+        xy: ``(n_nodes, 2)`` node coordinates.
+        triangles: ``(n_triangles, 3)`` node indices.
+    """
+    xy = np.asarray(xy, dtype=np.float64)
+    triangles = np.asarray(triangles, dtype=np.int64).reshape(-1, 3)
+    n_nodes = len(xy)
+    # Edge k is the one opposite node k of its triangle.
+    a, b = triangles[:, [1, 2, 0]], triangles[:, [2, 0, 1]]
+    lo, hi = np.minimum(a, b), np.maximum(a, b)
+    d = xy[hi] - xy[lo]
+    r = xy[triangles] - xy[lo]
+    # Side of the apex of the edge's line, edge always taken low -> high node.
+    side = d[..., 0] * r[..., 1] - d[..., 1] * r[..., 0]
+    longest2 = np.max(np.sum(d**2, axis=-1), axis=1)
+    degenerate = np.abs(side[:, 0]) <= _DEGENERATE_RTOL * longest2
+    centroids = xy[triangles[degenerate]].mean(axis=1)
+
+    keys = (lo * n_nodes + hi).ravel()
+    sign = np.sign(side).ravel()
+    unique, inverse, counts = np.unique(keys, return_inverse=True, return_counts=True)
+    positive = np.bincount(inverse, weights=sign > 0, minlength=len(unique))
+    negative = np.bincount(inverse, weights=sign < 0, minlength=len(unique))
+    folded = (counts > 2) | ((counts == 2) & ((positive == 2) | (negative == 2)))
+    ends = np.column_stack([unique // n_nodes, unique % n_nodes])[folded]
+    midpoints = 0.5 * (xy[ends[:, 0]] + xy[ends[:, 1]])
+    return _FoldReport(folded_midpoints=midpoints, degenerate_centroids=centroids)
+
+
+def _plural(count: int, noun: str) -> str:
+    """``"1 edge"`` or ``"3 edges"``."""
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def _folded_mesh_message(reports: dict[str, _FoldReport], scale: float) -> str:
+    """The error text for the Regions whose report is not clean.
+
+    Args:
+        reports: Fold report of each Region by name.
+        scale: Factor from the coordinates of the reports to micrometres
+            (1e4 for DEVSIM's cm).
+    """
+
+    def where(point: NDArray[np.float64]) -> str:
+        return f"first at ({point[0] * scale:.3f}, {point[1] * scale:.3f}) um"
+
+    header = (
+        "Folded mesh: signed edge couples need non-overlapping, "
+        "non-degenerate triangles."
+    )
+    lines = [header]
+    for region, report in reports.items():
+        parts = []
+        if len(report.folded_midpoints):
+            parts.append(
+                f"{_plural(len(report.folded_midpoints), 'edge')} with both "
+                f"triangles on the same side, {where(report.folded_midpoints[0])}"
+            )
+        if len(report.degenerate_centroids):
+            parts.append(
+                f"{_plural(len(report.degenerate_centroids), 'zero-area triangle')}"
+                f", {where(report.degenerate_centroids[0])}"
+            )
+        if parts:
+            lines.append(f"  Region '{region}': " + "; ".join(parts))
+    lines.append("Remesh these Regions.")
+    return "\n".join(lines)
+
+
+def _region_mesh(
+    devsim: Any, device: str, region: str
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """A Region's node coordinates (cm) and triangles, as DEVSIM holds them."""
     xy = np.column_stack(
         [
             np.asarray(
@@ -89,6 +186,21 @@ def _install_region_couples(devsim: Any, device: str, region: str) -> None:
     triangles = np.asarray(
         devsim.get_element_node_list(device=device, region=region), dtype=np.int64
     ).reshape(-1, 3)
+    return xy, triangles
+
+
+def _install_region_couples(devsim: Any, device: str, region: str) -> None:
+    """Store a Region's signed edge couples and node volumes as DEVSIM models.
+
+    The couple of an edge is the sum, over the Region's triangles holding
+    it, of ``cot(theta) / 2`` times its length, ``theta`` the triangle's
+    angle opposite the edge: the weight of the P1 finite-element
+    Laplacian. Each triangle gives both ends of each of its edges a volume
+    of ``couple * length / 4``; per triangle these add up to its area.
+    DEVSIM's own ``EdgeCouple`` and ``NodeVolume`` take ``|cot(theta)|``,
+    which differs on every obtuse triangle.
+    """
+    xy, triangles = _region_mesh(devsim, device, region)
     devsim.edge_from_node_model(device=device, region=region, node_model="node_index")
     ends = np.column_stack(
         [
@@ -141,7 +253,24 @@ def _install_signed_couples(devsim: Any, device: str, regions: Iterable[str]) ->
     the device's ``edge_couple_model`` and ``node_volume_model``
     parameters at them. The parameters are set on the device alone, so
     other DEVSIM devices in the process keep their own.
+
+    Every Region is first checked for a folded mesh (overlapping or
+    zero-area triangles, see :func:`_folded_mesh_report`); one
+    ``ValueError`` names all bad Regions and nothing is installed.
+
+    Only the nodal and edge couples are replaced. DEVSIM's element-edge
+    and ``edge_volume_model`` assembly keep their own ``|cot|`` models;
+    no equation gsim builds reads them.
     """
+    regions = list(regions)
+    reports = {}
+    for region in regions:
+        xy, triangles = _region_mesh(devsim, device, region)
+        report = _folded_mesh_report(xy, triangles)
+        if not report.clean:
+            reports[region] = report
+    if reports:
+        raise ValueError(_folded_mesh_message(reports, scale=1.0 / UM_TO_CM))
     for region in regions:
         _install_region_couples(devsim, device, region)
     devsim.set_parameter(

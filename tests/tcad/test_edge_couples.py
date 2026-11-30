@@ -247,3 +247,37 @@ def test_node_volumes_and_region_area(mesh, kind, exact):
             assert sums[region] == pytest.approx(1.0, rel=1e-12)
         else:
             assert sums[region] > 1.0 + 1e-3
+
+
+def _folded_copy(mesh):
+    """The mesh with one interior node of ``lower`` pushed across a neighbour.
+
+    Node (5, 2) moves 1.5 cells in x: its triangles overlap their neighbours,
+    all of them in ``lower`` (rows 0 to 4); ``upper`` is untouched.
+    """
+    pts, tris, labels = mesh
+    pts = pts.copy()
+    pts[2 * (_NX + 1) + 5, 0] += 1.5 * 2.0 / _NX
+    return pts, tris, labels
+
+
+def test_folded_mesh_is_rejected_before_any_couple_is_installed(mesh):
+    from gsim.tcad.device import SIGNED_EDGE_COUPLE, _folded_mesh_report
+
+    pts, tris, labels = _folded_copy(mesh)
+    # The copy is folded in lower and only there (numpy check, no DEVSIM).
+    assert not _folded_mesh_report(pts, tris[labels == 0]).clean
+    assert _folded_mesh_report(pts, tris[labels == 1]).clean
+    devsim, device = _devsim_device((pts, tris, labels), "builtin")
+    try:
+        from gsim.tcad.device import _install_signed_couples
+
+        with pytest.raises(ValueError, match="Folded mesh") as excinfo:
+            _install_signed_couples(devsim, device, ["lower", "upper"])
+        assert "Region 'lower'" in str(excinfo.value)
+        assert "Region 'upper'" not in str(excinfo.value)
+        assert devsim.get_parameter(device=device, name="edge_couple_model") != (
+            SIGNED_EDGE_COUPLE
+        )
+    finally:
+        devsim.delete_device(device=device)
