@@ -156,6 +156,18 @@ def test_skips_existing_release_and_avoids_duplicate_dispatch(repository):
     assert repository.state.dispatches == [DISPATCH]
 
 
+def test_retries_completed_run_when_github_release_is_unpublished(repository):
+    tested_commit = repository.commit("0.11.0")
+    release_version.release_version(tested_commit, REPOSITORY)
+
+    repository.state.runs = [{"status": "completed"}]
+    repository.state.releases.insert(0, [{"tag_name": "0.11.0", "draft": True}])
+    release_version.release_version(tested_commit, REPOSITORY)
+
+    assert repository.remote_tags()["0.11.0"] == tested_commit
+    assert repository.state.dispatches == [DISPATCH, DISPATCH]
+
+
 @pytest.mark.parametrize("version", ["0.9.9", "0.11.0rc1", "0.011.0"])
 def test_rejects_downgrades_and_unsupported_versions(repository, version):
     too_old = repository.commit(version)
