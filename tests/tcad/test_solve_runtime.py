@@ -277,10 +277,14 @@ class TestFoldedMeshSetup:
     DEVSIM device, the cleanup and the registry are real.
     """
 
-    def test_a_fold_raises_and_leaves_no_live_device(self, meshed_diode, monkeypatch):
+    def test_a_fold_raises_and_leaves_no_live_device(self, tmp_path, monkeypatch):
         import numpy as np
 
         from gsim.tcad import device as device_module
+
+        # A fresh simulation: the module-scoped ``meshed_diode`` may own a live
+        # device from an earlier test, which a new solve would replace.
+        diode = _meshed_diode(tmp_path)
 
         folded = device_module._FoldReport(
             folded_midpoints=np.array([[1e-4, 2e-4]]),
@@ -291,6 +295,6 @@ class TestFoldedMeshSetup:
         )
         live_before = set(device_module._LIVE_DEVICES)
         with pytest.raises(ValueError, match="Folded mesh"):
-            meshed_diode.solve(0.0, contact="cathode")
+            diode.solve(0.0, contact="cathode")
         assert live_before == device_module._LIVE_DEVICES
-        assert meshed_diode._device is None or meshed_diode._device.name is None
+        assert diode._device is None or diode._device.name is None
