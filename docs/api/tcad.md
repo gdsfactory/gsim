@@ -53,6 +53,9 @@ Checked on Windows 11 with DEVSIM 2.12.0 and scipy-openblas32 0.3.34.481.3, each
   `DEVSIM_BLAS_PREFIX=nope_`, DEVSIM reports `MISSING SYMBOLS` and the import fails.
 - With `DEVSIM_MATH_LIBS` pointing at a file that does not exist, DEVSIM reports `MISSING DLL` and the import fails.
 
+scipy-openblas32 0.3.34.481.4 renamed the Windows DLL to `scipy_openblas.dll`. With DEVSIM 2.12.0 and only
+`DEVSIM_MATH_LIBS` set by hand to that file, DEVSIM loads and the DEVSIM-backed tests pass.
+
 Other DEVSIM or scipy-openblas32 versions and other platforms were not tried. If DEVSIM fails to initialise after you set
 `DEVSIM_MATH_LIBS` by hand, set `DEVSIM_BLAS_PREFIX=scipy_` and `DEVSIM_BLAS_SUFFIX=_` as well, the values gsim uses for this
 library.
