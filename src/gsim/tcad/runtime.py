@@ -57,7 +57,9 @@ def _select_math_libraries() -> None:
     except ImportError:
         return
     lib_dir = Path(scipy_openblas32.get_lib_dir())
-    libraries = sorted(lib_dir.glob(f"libscipy_openblas*{_SHARED_LIBRARY_SUFFIX}"))
+    # The Windows wheel names it scipy_openblas.dll from 0.3.34.481.4 on,
+    # libscipy_openblas.dll before; Linux and macOS keep the lib prefix.
+    libraries = sorted(lib_dir.glob(f"*scipy_openblas*{_SHARED_LIBRARY_SUFFIX}"))
     if not libraries:
         return
     os.environ["DEVSIM_MATH_LIBS"] = str(libraries[0])
