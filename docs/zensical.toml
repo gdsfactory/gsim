@@ -56,6 +56,7 @@ nav = [
     { "GDSFactory FDTD" = "api/fdtd.md" },
     { "Palace" = "api/palace.md" },
     { "TCAD" = "api/tcad.md" },
+    { "gfem" = "api/gfem.md" },
     { "Meep" = "api/meep.md" },
     { "Thermal" = "api/thermal.md" },
     { "Common" = "api/common.md" },
