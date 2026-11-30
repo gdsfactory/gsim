@@ -282,8 +282,8 @@ class TestFoldedMeshSetup:
 
         from gsim.tcad import device as device_module
 
-        # A fresh simulation: the module-scoped ``meshed_diode`` may own a live
-        # device from an earlier test, which a new solve would replace.
+        # A fresh simulation, so the failed build does not leave the
+        # module-scoped ``meshed_diode`` without a device.
         diode = _meshed_diode(tmp_path)
 
         folded = device_module._FoldReport(
@@ -293,8 +293,9 @@ class TestFoldedMeshSetup:
         monkeypatch.setattr(
             device_module, "_folded_mesh_report", lambda _xy, _triangles: folded
         )
-        live_before = set(device_module._LIVE_DEVICES)
         with pytest.raises(ValueError, match="Folded mesh"):
             diode.solve(0.0, contact="cathode")
-        assert live_before == device_module._LIVE_DEVICES
+        # ``setup`` releases every earlier gsim device before building its own
+        # (``claim_devsim_namespace``), so after the failed build none is live.
+        assert set() == device_module._LIVE_DEVICES
         assert diode._device is None or diode._device.name is None
