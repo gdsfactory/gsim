@@ -26,8 +26,10 @@ DEVSIM loads its BLAS/LAPACK library once, while it is first imported, from the 
 environment variable. You normally set nothing. Before gsim first imports DEVSIM it sets three variables, so DEVSIM uses the
 OpenBLAS that `scipy-openblas32` ships:
 
-- `DEVSIM_MATH_LIBS`: the first `libscipy_openblas*` shared library in the folder that `scipy_openblas32.get_lib_dir()`
-  returns (`.dll` on Windows, `.dylib` on macOS, `.so` otherwise).
+- `DEVSIM_MATH_LIBS`: the first shared library whose name contains `scipy_openblas` in the folder that
+  `scipy_openblas32.get_lib_dir()` returns (`.dll` on Windows, `.dylib` on macOS, `.so` otherwise). On Windows that is
+  `scipy_openblas.dll` from scipy-openblas32 0.3.34.481.4 on and `libscipy_openblas.dll` before; elsewhere it is
+  `libscipy_openblas`.
 - `DEVSIM_BLAS_PREFIX`: `scipy_`.
 - `DEVSIM_BLAS_SUFFIX`: `_`.
 
@@ -39,7 +41,7 @@ gsim leaves all three variables alone in these cases:
 - DEVSIM is already imported in the process, for example by your own `import devsim`.
 - `DEVSIM_MATH_LIBS` is already set. gsim then sets neither the prefix nor the suffix, so those two are yours to set when your
   library exports prefixed or suffixed names.
-- `scipy-openblas32` is not installed, or its folder holds no `libscipy_openblas*` library. DEVSIM then runs its own
+- `scipy-openblas32` is not installed, or its folder holds no such library. DEVSIM then runs its own
   library discovery.
 
 If DEVSIM cannot find a BLAS/LAPACK library, gsim raises an `ImportError` that names these remedies. DEVSIM cannot initialise
