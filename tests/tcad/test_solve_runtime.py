@@ -267,3 +267,35 @@ class TestBiasHistory:
         meshed_diode.solve(1.0, contact="cathode")
         after = meshed_diode.solve(0.0, contact="anode").capacitance_f_per_cm
         assert after == pytest.approx(fresh, rel=1e-6)
+
+
+class TestFoldedMeshSetup:
+    """The guard's failure runs the real cleanup of ``Device.setup``.
+
+    A folded mesh cannot come out of ``sim.mesh()``, so ``_folded_mesh_report``
+    is patched to report a fold on one Region of a valid simulation; the
+    DEVSIM device, the cleanup and the registry are real.
+    """
+
+    def test_a_fold_raises_and_leaves_no_live_device(self, tmp_path, monkeypatch):
+        import numpy as np
+
+        from gsim.tcad import device as device_module
+
+        # A fresh simulation, so the failed build does not leave the
+        # module-scoped ``meshed_diode`` without a device.
+        diode = _meshed_diode(tmp_path)
+
+        folded = device_module._FoldReport(
+            folded_midpoints=np.array([[1e-4, 2e-4]]),
+            degenerate_centroids=np.zeros((0, 2)),
+        )
+        monkeypatch.setattr(
+            device_module, "_folded_mesh_report", lambda _xy, _triangles: folded
+        )
+        with pytest.raises(ValueError, match="Folded mesh"):
+            diode.solve(0.0, contact="cathode")
+        # ``setup`` releases every earlier gsim device before building its own
+        # (``claim_devsim_namespace``), so after the failed build none is live.
+        assert set() == device_module._LIVE_DEVICES
+        assert diode._device is None or diode._device.name is None

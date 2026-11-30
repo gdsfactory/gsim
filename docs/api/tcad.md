@@ -229,6 +229,8 @@ opposite each edge, which is wrong on every obtuse triangle: the potential equat
 capacitance comes out too high and the node volumes of a Region add up to more than its area. gsim corrects this: each
 device is assembled with the signed cotangent couples and the node volumes that go with them, so the potential equation
 is the P1 finite-element Laplacian on any triangulation and the node volumes of each Region add up to its area.
+This needs a mesh whose triangles do not overlap: on a folded mesh, where a triangle overlaps its neighbour or has zero
+area, device setup raises `ValueError` naming the Region before it sets any couple (see Limits).
 
 The size of the correction depends on the mesh. Measured:
 
@@ -239,7 +241,7 @@ The size of the correction depends on the mesh. Measured:
   Carrier totals move by 0.2 %.
 
 This correction lands without a transition period and with no option to restore DEVSIM's own couples, because those
-give wrong answers on any mesh with obtuse triangles. It is planned for gsim 0.10.0. Up to 0.9.0, every device was
+give wrong answers on any mesh with obtuse triangles. It shipped in gsim 0.10.0. Up to 0.9.0, every device was
 assembled with DEVSIM's own couples and volumes. Anyone with saved `gsim.tcad` results (capacitance, currents,
 admittance) should rerun them: the same mesh and settings now give the corrected values. To reproduce an earlier
 result exactly, run it with gsim 0.9.0 or older.
@@ -253,9 +255,11 @@ flips their sign at that node. On a 1e17/1e17 cm⁻³ junction meshed with 640 t
 
 - With about 150 negative couples and no negative volume, the depletion width stays within 0.3 % of a right-angle mesh;
   DEVSIM's own couples read 1.5 % to 3.4 % low.
-- With strongly obtuse triangles (about 180 negative couples and 3 to 7 negative volumes), it stays within a few
-  percent, depending on the mesh: 0.2 % to 9 % over twelve random meshes, not tied to the number of negative volumes.
-  DEVSIM's own couples read 17 % to 39 % low on the same meshes.
+- With strongly obtuse triangles (about 180 negative couples, 3 to 8 negative volumes and angles up to 177°), it stays
+  within a few percent, depending on the mesh: 0.2 % to 7 % over eleven random meshes, not tied to the number of
+  negative volumes. DEVSIM's own couples read 17 % to 30 % low on the same meshes. The Newton solve converged on every
+  one of them, in at most 11 iterations per bias step against 10 on the right-angle mesh. Two more random meshes of
+  the series had folded triangles and are now rejected at setup; they are not counted.
 
 ## Limits
 
@@ -265,5 +269,7 @@ flips their sign at that node. On a 1e17/1e17 cm⁻³ junction meshed with 640 t
   doping-dependent mobility of `materials.mobility`. There is no field-dependent mobility (velocity saturation), no
   impact ionisation and no quantum correction.
 - Contacts, interfaces and insulators are declared, never inferred from the layer stack.
-- Strongly obtuse triangles in a doped Region can stop the Newton solve from converging with the signed couples, on
-  meshes where DEVSIM's own couples converge (to a less accurate answer). Keep such triangles out of doped Regions.
+- Signed couples need an unfolded mesh. Device setup raises `ValueError`, naming each Region and the location of its
+  first bad edge or triangle, if any triangle of the Region overlaps its neighbour or has zero area. On such a mesh the
+  node volumes would add up to more than the Region's area and the results would be wrong; remesh the Region. Meshes
+  made by `sim.mesh()` have not shown either case.

@@ -4,9 +4,10 @@ A 1e17/1e17 cm^-3 abrupt silicon junction, 0.8 um long and 0.08 um tall,
 solved by DEVSIM's Scharfetter-Gummel drift-diffusion on three meshes: a
 right-angle grid, where no couple is negative, and the same grid with its
 interior nodes jittered slightly (negative couples, no negative volume) or
-strongly (negative couples and some negative volumes). The depletion width
-must not depend on the mesh; the junction sits mid-cell so the doping seen
-by the nodes is the same on every mesh.
+strongly (negative couples and some negative volumes). No triangle is folded:
+device setup rejects a folded mesh. The depletion width must not depend on
+the mesh; the junction sits mid-cell so the doping seen by the nodes is the
+same on every mesh.
 Requires DEVSIM: run with ``pytest -m tcad_local``.
 """
 
@@ -18,6 +19,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from gsim.tcad.device import _folded_mesh_report
 from tests._helpers import skip_without_devsim
 
 skip_without_devsim()
@@ -63,7 +65,10 @@ def _mesh(jitter: float, seed: int = 3) -> tuple[np.ndarray, np.ndarray]:
                 tris += [(a, b, d), (a, d, c)]
             else:
                 tris += [(a, b, c), (b, d, c)]
-    return pts, np.array(tris)
+    tris = np.array(tris)
+    # Signed couples need an unfolded mesh; the guard rejects any other.
+    assert _folded_mesh_report(pts, tris).clean
+    return pts, tris
 
 
 def _solve(devsim: Any) -> None:
@@ -218,14 +223,15 @@ def test_right_angle_depletion_width_grows_with_bias(right_angle):
 
 
 def test_negative_couples_keep_the_depletion_width(right_angle, mildly_obtuse):
-    # Seeds 0 to 11 read 0.01 % to 0.3 %; DEVSIM's own couples 1.5 % to 3.4 %.
+    # Seeds 0 to 12 read 0.01 % to 0.3 %; DEVSIM's own couples 1.5 % to 3.4 %.
     np.testing.assert_allclose(
         mildly_obtuse["widths_um"], right_angle["widths_um"], rtol=1e-2
     )
 
 
 def test_negative_volumes_stay_within_a_few_percent(right_angle, strongly_obtuse):
-    # Seed-dependent: seeds 0 to 11 read 0.2 % to 8.9 % (this seed 1.6 %).
+    # Seed-dependent: the eleven unfolded seeds of 0 to 12 (5 and 7 fold) read
+    # 0.2 % to 6.7 % (this seed 1.6 %).
     np.testing.assert_allclose(
         strongly_obtuse["widths_um"], right_angle["widths_um"], rtol=1e-1
     )
@@ -233,6 +239,6 @@ def test_negative_volumes_stay_within_a_few_percent(right_angle, strongly_obtuse
 
 def test_builtin_couples_shrink_the_depletion_width(right_angle):
     # DEVSIM's own |cot| couples add coupling across every obtuse triangle;
-    # on the strongly obtuse meshes they read the width 17 % to 39 % low.
+    # on the strongly obtuse meshes they read the width 17 % to 30 % low.
     builtin = _sweep(0.35, "builtin")
     assert np.all(builtin["widths_um"] < 0.9 * right_angle["widths_um"])
