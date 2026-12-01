@@ -67,6 +67,8 @@ __all__ = [
     "select_line_mode",
     "wall_mode_from_currents",
     "z0_power_current",
+    "z0_power_voltage",
+    "z0_voltage_current",
 ]
 
 #: ``((h_min, h_max), (v_min, v_max))`` of a rectangle on the Cross-section (um).
@@ -268,6 +270,104 @@ def z0_power_current(power: complex, current: complex) -> complex:
     return -z0 if z0.real < 0.0 else z0
 
 
+def z0_power_voltage(power: complex, voltage: complex) -> complex:
+    """The power-voltage impedance of a line Mode.
+
+    ``Z_PV = |V|^2 / (2 P*)``, the convention Palace and gfem report,
+    with ``P`` the complex Poynting flux over the whole Cross-section
+    (the integral :func:`z0_power_current` divides by the current
+    squared) and ``V`` the voltage along a path from the signal
+    conductor to the return. The Mode's phase and amplitude cancel, and
+    so does the sign of the path: ``V`` changes sign with the path's
+    direction and only ``|V|^2`` is read.
+
+    In the ``exp(+i omega t)`` convention a lossy line has
+    ``Im(Z_PV) < 0``. The three definitions are tied by the algebraic
+    identity ``Z_PI * conj(Z_PV) = |Z_VI|^2`` (``Z_PI = 2 P / |I|^2``,
+    ``Z_VI = V / I``), which holds for any ``P``, ``V`` and ``I``. The
+    definitions agree with each other only when the integrals are
+    mutually consistent, ``P = V I* / 2``, which is a statement about
+    the fields and the path, not about the formulas.
+
+    Both arguments arrive in whatever coordinate scale the Backend
+    integrated in: ``|V|^2`` and ``P`` scale alike with the mesh
+    coordinate (``1e12`` times SI for a um mesh), so the ratio is in
+    ohms and no unit conversion happens here.
+
+    Args:
+        power: Complex Poynting flux of the Mode over the Cross-section.
+        voltage: Voltage along the path, in the same scale. Only its
+            magnitude is read.
+
+    Returns:
+        The complex impedance in ohms, its real part positive: as for
+        :func:`z0_power_current`, a Mode saved travelling against the
+        plane normal has the sign of ``P`` flipped, and the impedance
+        is flipped back.
+
+    Raises:
+        ValueError: When the power is zero (the Mode carries nothing to
+            divide by) or the voltage is zero (the path joins two
+            points at the same potential, which measures no voltage).
+    """
+    if power == 0:
+        raise ValueError(
+            "The mode carries no power, so it has no power-voltage impedance."
+        )
+    if voltage == 0:
+        raise ValueError(
+            "The voltage path measures no voltage, so it gives no power-voltage "
+            "impedance."
+        )
+    z0 = complex(abs(voltage) ** 2 / (2.0 * complex(power).conjugate()))
+    return -z0 if z0.real < 0.0 else z0
+
+
+def z0_voltage_current(voltage: complex, current: complex) -> complex:
+    """The voltage-current impedance of a line Mode.
+
+    ``Z_VI = V / I`` with ``V`` the voltage along a path from the signal
+    conductor to the return and ``I`` the longitudinal current on the
+    signal conductor, both read the same way round: the ratio is
+    invariant to the Mode's amplitude and phase.
+
+    The sign of the ratio is not physical: it flips with the direction
+    of the path, with the sign convention of the current integral and
+    with the propagation direction the solver chose. As for
+    :func:`z0_power_current` the result is returned with a positive real
+    part. A caller who wants the raw ratio divides the two integrals
+    itself.
+
+    ``V`` and ``I`` arrive in whatever coordinate scale the Backend
+    integrated in, and a um mesh puts both at ``1e6`` times SI, so the
+    ratio is in ohms.
+
+    Args:
+        voltage: Voltage along the path.
+        current: Longitudinal current on the signal conductor.
+
+    Returns:
+        The complex impedance in ohms, its real part positive.
+
+    Raises:
+        ValueError: When the current is zero (the Mode carries no
+            current on that conductor) or the voltage is zero (the
+            path measures no voltage).
+    """
+    if current == 0:
+        raise ValueError(
+            "The mode carries no current on the signal conductor, so it has "
+            "no voltage-current impedance."
+        )
+    if voltage == 0:
+        raise ValueError(
+            "The voltage path measures no voltage, so it gives no "
+            "voltage-current impedance."
+        )
+    z0 = complex(voltage) / complex(current)
+    return -z0 if z0.real < 0.0 else z0
+
+
 def mode_index(mode: Any) -> complex:
     """Effective index of a solved Mode.
 
@@ -292,13 +392,15 @@ def propagating_modes[ModeT](
     min_index: float = 1.0,
     max_loss_ratio: float = 1.0,
     max_gain_ratio: float = MAX_GAIN_RATIO,
+    max_index: float | None = None,
 ) -> list[ModeT]:
     """Keep the Modes that propagate, dropping evanescent and spurious ones.
 
     A Mode is kept when it is guided (``Re(n_eff)`` above *min_index*),
     loses no more than *max_loss_ratio* per unit length than it advances
     in phase, and does not grow: ``Im(n_eff)`` positive beyond
-    *max_gain_ratio* is gain, which a passive line cannot have.
+    *max_gain_ratio* is gain, which a passive line cannot have. With
+    *max_index* set, a Mode whose ``|n_eff|`` exceeds it is dropped too.
 
     Args:
         modes: Every solved Mode.
@@ -311,6 +413,13 @@ def propagating_modes[ModeT](
         max_gain_ratio: Upper bound on ``+Im(n_eff) / Re(n_eff)``, the
             room left for a lossless Mode's numerical noise (default:
             :data:`MAX_GAIN_RATIO`).
+        max_index: Upper bound on ``|n_eff|``, or ``None`` for no bound
+            (default). A solve asked for many Modes around a lossy
+            conductor also returns Modes living inside the metal, with
+            ``|n_eff|`` near ``|sqrt(eps_metal)|``, some of them inside
+            the loss bound; the line Mode sits orders of magnitude below.
+            ``gsim.femwell.conductor_index_bound`` derives a bound from
+            the permittivity the solve was given.
 
     Returns:
         The propagating Modes, in the order they were solved.
@@ -321,6 +430,7 @@ def propagating_modes[ModeT](
         if (
             n_eff.real > min_index
             and -max_loss_ratio * n_eff.real < n_eff.imag <= max_gain_ratio * n_eff.real
+            and (max_index is None or abs(n_eff) <= max_index)
         ):
             kept.append(mode)
     return kept
@@ -340,6 +450,7 @@ def select_line_mode[ModeT](
     rule: LineModeRule | None = None,
     min_index: float = 1.0,
     max_loss_ratio: float = 1.0,
+    max_index: float | None = None,
     degeneracy_rtol: float = 0.03,
 ) -> ModeT:
     """Select the physical line Mode from a set of solved Modes.
@@ -365,6 +476,14 @@ def select_line_mode[ModeT](
         min_index: Lower bound on ``Re(n_eff)`` for the default rule.
         max_loss_ratio: Upper bound on ``|Im(n_eff)| / Re(n_eff)`` for
             the default rule.
+        max_index: Upper bound on ``|n_eff|`` for the default rule, or
+            ``None`` for no bound (default). The default rule picks the
+            highest ``Re(n_eff)``, so a spurious Mode inside a lossy
+            conductor, which carries an index near
+            ``|sqrt(eps_metal)|``, wins over the line Mode when the solve
+            returns one; set this when solving more than a few Modes
+            around such a conductor (``gsim.femwell.conductor_index_bound``
+            gives a bound from the solve's permittivity).
         degeneracy_rtol: Relative spread in ``Re(n_eff)`` within which two
             candidates count as ambiguous and a warning is issued.
 
@@ -381,7 +500,12 @@ def select_line_mode[ModeT](
             choice between them is not physically meaningful.
     """
     candidates: Sequence[ModeT] = (
-        propagating_modes(modes, min_index=min_index, max_loss_ratio=max_loss_ratio)
+        propagating_modes(
+            modes,
+            min_index=min_index,
+            max_loss_ratio=max_loss_ratio,
+            max_index=max_index,
+        )
         if rule is None
         else list(rule(modes))
     )

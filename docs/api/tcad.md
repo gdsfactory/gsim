@@ -26,8 +26,10 @@ DEVSIM loads its BLAS/LAPACK library once, while it is first imported, from the 
 environment variable. You normally set nothing. Before gsim first imports DEVSIM it sets three variables, so DEVSIM uses the
 OpenBLAS that `scipy-openblas32` ships:
 
-- `DEVSIM_MATH_LIBS`: the first `libscipy_openblas*` shared library in the folder that `scipy_openblas32.get_lib_dir()`
-  returns (`.dll` on Windows, `.dylib` on macOS, `.so` otherwise).
+- `DEVSIM_MATH_LIBS`: the first shared library whose name contains `scipy_openblas` in the folder that
+  `scipy_openblas32.get_lib_dir()` returns (`.dll` on Windows, `.dylib` on macOS, `.so` otherwise). On Windows that is
+  `scipy_openblas.dll` from scipy-openblas32 0.3.34.481.4 on and `libscipy_openblas.dll` before; elsewhere it is
+  `libscipy_openblas`.
 - `DEVSIM_BLAS_PREFIX`: `scipy_`.
 - `DEVSIM_BLAS_SUFFIX`: `_`.
 
@@ -39,15 +41,26 @@ gsim leaves all three variables alone in these cases:
 - DEVSIM is already imported in the process, for example by your own `import devsim`.
 - `DEVSIM_MATH_LIBS` is already set. gsim then sets neither the prefix nor the suffix, so those two are yours to set when your
   library exports prefixed or suffixed names.
-- `scipy-openblas32` is not installed, or its folder holds no `libscipy_openblas*` library. DEVSIM then runs its own
+- `scipy-openblas32` is not installed, or its folder holds no such library. DEVSIM then runs its own
   library discovery.
 
 If DEVSIM cannot find a BLAS/LAPACK library, gsim raises an `ImportError` that names these remedies. DEVSIM cannot initialise
 twice in one process, so restart Python (or the notebook kernel) after you change any of these variables.
 
-On Windows 11 with DEVSIM 2.11.2, a fresh process with only `DEVSIM_MATH_LIBS` set to scipy-openblas32's
-`libscipy_openblas.dll` also worked. If DEVSIM fails to initialise after you set `DEVSIM_MATH_LIBS` by hand, set
-`DEVSIM_BLAS_PREFIX=scipy_` and `DEVSIM_BLAS_SUFFIX=_` as well, the values gsim uses for this library.
+Checked on Windows 11 with DEVSIM 2.12.0 and scipy-openblas32 0.3.34.481.3, each case in a fresh process:
+
+- With nothing set, gsim's automatic setting loads DEVSIM and the DEVSIM-backed tests pass.
+- With only `DEVSIM_MATH_LIBS` set by hand to `libscipy_openblas.dll`, DEVSIM also loads and those tests also pass. This DLL
+  exports both `dgetrf_` and `scipy_dgetrf_` (checked with `ctypes`). With the same DLL and
+  `DEVSIM_BLAS_PREFIX=nope_`, DEVSIM reports `MISSING SYMBOLS` and the import fails.
+- With `DEVSIM_MATH_LIBS` pointing at a file that does not exist, DEVSIM reports `MISSING DLL` and the import fails.
+
+scipy-openblas32 0.3.34.481.4 renamed the Windows DLL to `scipy_openblas.dll`. With DEVSIM 2.12.0 and only
+`DEVSIM_MATH_LIBS` set by hand to that file, DEVSIM loads and the DEVSIM-backed tests pass.
+
+Other DEVSIM or scipy-openblas32 versions and other platforms were not tried. If DEVSIM fails to initialise after you set
+`DEVSIM_MATH_LIBS` by hand, set `DEVSIM_BLAS_PREFIX=scipy_` and `DEVSIM_BLAS_SUFFIX=_` as well, the values gsim uses for this
+library.
 
 ## Configure and solve
 
@@ -227,6 +240,8 @@ opposite each edge, which is wrong on every obtuse triangle: the potential equat
 capacitance comes out too high and the node volumes of a Region add up to more than its area. gsim corrects this: each
 device is assembled with the signed cotangent couples and the node volumes that go with them, so the potential equation
 is the P1 finite-element Laplacian on any triangulation and the node volumes of each Region add up to its area.
+This needs a mesh whose triangles do not overlap: on a folded mesh, where a triangle overlaps its neighbour or has zero
+area, device setup raises `ValueError` naming the Region before it sets any couple (see Limits).
 
 The size of the correction depends on the mesh. Measured:
 
@@ -237,7 +252,7 @@ The size of the correction depends on the mesh. Measured:
   Carrier totals move by 0.2 %.
 
 This correction lands without a transition period and with no option to restore DEVSIM's own couples, because those
-give wrong answers on any mesh with obtuse triangles. It is planned for gsim 0.10.0. Up to 0.9.0, every device was
+give wrong answers on any mesh with obtuse triangles. It shipped in gsim 0.10.0. Up to 0.9.0, every device was
 assembled with DEVSIM's own couples and volumes. Anyone with saved `gsim.tcad` results (capacitance, currents,
 admittance) should rerun them: the same mesh and settings now give the corrected values. To reproduce an earlier
 result exactly, run it with gsim 0.9.0 or older.
@@ -251,9 +266,11 @@ flips their sign at that node. On a 1e17/1e17 cm⁻³ junction meshed with 640 t
 
 - With about 150 negative couples and no negative volume, the depletion width stays within 0.3 % of a right-angle mesh;
   DEVSIM's own couples read 1.5 % to 3.4 % low.
-- With strongly obtuse triangles (about 180 negative couples and 3 to 7 negative volumes), it stays within a few
-  percent, depending on the mesh: 0.2 % to 9 % over twelve random meshes, not tied to the number of negative volumes.
-  DEVSIM's own couples read 17 % to 39 % low on the same meshes.
+- With strongly obtuse triangles (about 180 negative couples, 3 to 8 negative volumes and angles up to 177°), it stays
+  within a few percent, depending on the mesh: 0.2 % to 7 % over eleven random meshes, not tied to the number of
+  negative volumes. DEVSIM's own couples read 17 % to 30 % low on the same meshes. The Newton solve converged on every
+  one of them, in at most 11 iterations per bias step against 10 on the right-angle mesh. Two more random meshes of
+  the series had folded triangles and are now rejected at setup; they are not counted.
 
 ## Limits
 
@@ -263,5 +280,7 @@ flips their sign at that node. On a 1e17/1e17 cm⁻³ junction meshed with 640 t
   doping-dependent mobility of `materials.mobility`. There is no field-dependent mobility (velocity saturation), no
   impact ionisation and no quantum correction.
 - Contacts, interfaces and insulators are declared, never inferred from the layer stack.
-- Strongly obtuse triangles in a doped Region can stop the Newton solve from converging with the signed couples, on
-  meshes where DEVSIM's own couples converge (to a less accurate answer). Keep such triangles out of doped Regions.
+- Signed couples need an unfolded mesh. Device setup raises `ValueError`, naming each Region and the location of its
+  first bad edge or triangle, if any triangle of the Region overlaps its neighbour or has zero area. On such a mesh the
+  node volumes would add up to more than the Region's area and the results would be wrong; remesh the Region. Meshes
+  made by `sim.mesh()` have not shown either case.

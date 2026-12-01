@@ -40,6 +40,7 @@ EXPECTED_NOTEBOOKS = [
     "nbs/palace_cpw_fields.ipynb",
     "nbs/palace_bj2012_electrode.ipynb",
     "nbs/tcad_bj2012_modulator.ipynb",
+    "nbs/thermal_phase_shifter.ipynb",
     "nbs/palace_cpw_deembedding.ipynb",
     "nbs/palace_signal_integrity.ipynb",
     "nbs/palace_terminal_waveport.ipynb",

@@ -25,7 +25,12 @@ sim.solver.eigenmode.save = 2
 The linear tolerance controls each linear solve. The eigenmode tolerance controls
 eigenvalue convergence. They are independent. All Palace simulation types default
 to **GMRES with complex MUMPS multigrid**, field order **2**, **400** maximum linear
-iterations, and `"CPU"`. Linear tolerance defaults to **1e-6**, except for
+iterations, and `"CPU"`. The exception is `BoundaryModeSim`, which defaults
+`mg_max_levels` to **1** (multigrid off) from 0.11.0: Palace's geometric multigrid
+gives wrong losses for 2D boundary-mode problems with conductivity or impedance
+boundaries ([awslabs/palace#1177](https://github.com/awslabs/palace/issues/1177)).
+An explicit `mg_max_levels` is kept; see
+[Boundary-mode multigrid default](#boundary-mode-multigrid-default-0110). Linear tolerance defaults to **1e-6**, except for
 `EigenmodeSim`, whose linear and eigenvalue tolerances both default to **1e-9**.
 `MagnetostaticSim` is the exception to the solver: its curl-curl operator is singular, so
 it defaults to Palace's iterative choice, the **AMS** preconditioner with **conjugate
@@ -40,7 +45,7 @@ The configurable multigrid and error estimator controls live under `sim.solver.l
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `solver_type` | `"MUMPS"` | Coarse solver backend; `"Default"` asks Palace to choose. |
-| `mg_max_levels` | `100` | Maximum multigrid levels; Palace uses the available hierarchy. Set 1 for a full-system solve. |
+| `mg_max_levels` | `100` (`1` boundary mode) | Maximum multigrid levels; Palace uses the available hierarchy. Set 1 for a full-system solve. |
 | `pc_mat_real` | `False` | Set True to use a real approximation of the preconditioner matrix. |
 | `complex_coarse_solve` | `True` | Use a complex coarse solve for complex-valued problems. |
 | `estimator_tolerance` | automatic: `1e-2` with AMR off, Palace's `1e-6` with AMR on | PCG tolerance of the error estimator (the AMR indicator). |
@@ -151,7 +156,7 @@ inputs still load; simulation serialization uses the grouped `solver` field.
 ### Boundary-mode path integration
 
 Starting with gsim **0.9.0**, coordinate-path voltage and impedance postprocessing
-omits `NSamples`. The cloud runtime uses Palace commit
+omits `NSamples`. Element-wise integration was introduced in the cloud runtime with Palace commit
 `0dd8d015034c0fc1f0cf4c9ff952b533f9cb91d5`, which provides element-wise line
 integration and contains
 [the removal](https://github.com/awslabs/palace/commit/565658498048fbca9499c80d54b56b6683fcdb25):
@@ -188,6 +193,56 @@ version-dependent configuration switch.
 The `nsamples` settings on local field-integration routines such as
 `voltage_line_integral` remain available; they control Python-side quadrature,
 which is separate from Palace's path declarations.
+
+### Boundary-mode multigrid default (0.11.0)
+
+Before 0.11.0, `BoundaryModeSim` wrote `MGMaxLevels` **100**, like every other
+simulation type. The next feature release, 0.11.0, changes its default to **1**
+(multigrid off). It does not target a 0.10.x patch release. This is shorter than
+the usual warn-first transition because Palace's geometric multigrid gives wrong
+losses for 2D boundary-mode problems with conductivity or impedance boundaries
+([awslabs/palace#1177](https://github.com/awslabs/palace/issues/1177)), a
+correctness problem.
+
+Boundary-mode runs with lossy conductors or impedance boundaries can report
+different losses than before. The full-system solve can also take more memory
+and time. The new default applies on every path: `BoundaryModeSim`,
+`BoundaryModeSolverConfig`, `sim.set_solver(...)`, and the low-level `generate_mesh(...)` and
+`write_config(...)` with `simulation_type="boundarymode"` when no solver
+configuration is given or the one given leaves `mg_max_levels` unset. Settings
+that contain `mg_max_levels`, including saved ones, keep their value.
+
+To keep the old value, set it explicitly:
+
+```python
+from gsim.palace import BoundaryModeSim
+
+sim = BoundaryModeSim()
+sim.solver.linear.mg_max_levels = 100  # the pre-0.11.0 value
+```
+
+### Complex boundary-mode impedance output
+
+Palace [PR #1119](https://github.com/awslabs/palace/pull/1119) replaces the scalar
+`Z_PV[i]` and `Z_VI[i]` columns in `mode-Z.csv` with real and imaginary components.
+`load_text_results` reads both formats. Existing `characteristic_impedance(...)`
+calls still return a float: the legacy scalar, or the real part of a newer value.
+Use `complex_characteristic_impedance(...)` to retain the full complex value:
+
+```python
+from gsim.palace.results import load_text_results
+
+results = load_text_results("path/to/palace/output")
+z_pv = results.complex_characteristic_impedance(index=1, mode=1, quantity="Z_PV")
+z_vi = results.complex_characteristic_impedance(index=1, mode=1, quantity="Z_VI")
+```
+
+Both components must be finite; missing or invalid components return `None`.
+Legacy files return a complex number with zero imaginary part; their missing
+phase cannot be recovered. Per-unit-length L/C columns remain real. New output
+uses corrected lossy impedance definitions, so old lossy values are not numerical
+equality references. The line-impedance workflow keeps using saved fields for
+lossy conductors, and reads the complex tables for its mode diagnostic.
 
 ### MUMPS behavior change
 
@@ -244,19 +299,37 @@ provenance checks.
 
 ## Numeric wave-port boundaries
 
-The default `waveport_boundary="pec"` approximates finite conductivity, impedance
-and absorbing boundaries as PEC **inside the port eigenproblem**. Choose
-`"inherit"` to retain those physical conditions when solving the port mode:
+The default `waveport_boundary="inherit"` keeps finite conductivity, impedance
+and absorbing boundaries in the port eigenproblem, so the port mode carries the
+same loss as the 3D line. Choose `"pec"` to approximate those boundaries as PEC
+**inside the port eigenproblem**:
 
 ```python
 from gsim.palace import DrivenSim
 
 sim = DrivenSim()
-sim.set_driven(f=50e9, waveport_boundary="inherit")
+sim.set_driven(f=50e9, waveport_boundary="pec")
 # After geometry/ports are configured and the mesh is generated:
 # config = json.loads(sim.write_config().read_text())
-# "WavePortPEC" not in config["Boundaries"]
+# config["Boundaries"]["WavePortPEC"] lists those attributes
 ```
+
+**Changed in gsim 0.11.0.** Before 0.11.0 the default was `"pec"`. With a lossy
+3D line, a PEC port mode is a small impedance mismatch at each port: on the CPW
+wave-port example it raised the largest reflection over the band to −35 dB,
+against −42 dB with the lossy port solve, while transmission agreed to 0.002 dB (measurements in
+[Wave ports in Palace](../palace_wave_ports.md#4-the-port-eigenproblem-waveport_boundary)).
+Driven wave-port runs with conductivity, impedance or absorbing boundaries are
+affected: their S-parameters, mostly the reflections, change slightly, the
+port solve takes longer (about twice the run time on that example), and their
+configuration differs, so earlier cached cloud results are not reused. To keep
+the old behaviour, pass `waveport_boundary="pec"` to `set_driven()`. Saved
+driven settings that store `"pec"` keep it; saved driven settings written
+before the option existed have no `waveport_boundary` key and now load as
+`"inherit"`, so add `"waveport_boundary": "pec"` to them to keep the old
+results. A driven `write_config()` call without a `DrivenConfig` also uses
+`"inherit"`. Eigenmode runs with wave ports have no driven settings and keep
+the PEC approximation.
 
 Only the generated `Boundaries.WavePortPEC` override changes. The physical 3D
 conductivity, impedance and absorbing boundaries remain identical. Lumped ports
@@ -266,17 +339,13 @@ port fields and solver convergence for the chosen Palace runtime.
 
 The policies differ only when absorbing, conductivity or impedance boundaries
 exist; without these Robin terms, both omit `WavePortPEC`. A later `set_driven()`
-call rebuilds the driven settings, so repeat `waveport_boundary="inherit"` when
+call rebuilds the driven settings, so repeat `waveport_boundary="pec"` when
 updating other sweep options if you want to retain it.
 
 With wave ports, `DrivenSim` makes the outer wall of the 3D domain PEC
-(`Boundaries.PEC`, no `Absorbing`) unless you set `absorbing_boundary` yourself.
-Palace solves the port mode with PEC outer edges, so an absorbing wall makes the
-domain and the port mode disagree, which shows up as fake loss, reflection and
-mode conversion. To keep the absorbing wall, pass `absorbing_boundary=True`.
-Lumped-port-only runs stay absorbing by default. This applies to wave ports
-added with `add_wave_port()` and to those declared through
-`configure_wave_port()` component metadata.
+(`Boundaries.PEC`, no `Absorbing`) unless you set `absorbing_boundary` yourself;
+pass `absorbing_boundary=True` to keep the absorbing wall. Lumped-port-only runs
+stay absorbing by default.
 
 !!! note "Default change in 0.9.0"
     Earlier releases left an unset `absorbing_boundary` absorbing even with wave
@@ -284,7 +353,58 @@ added with `add_wave_port()` and to those declared through
     configurations and notebooks that relied on the old behavior should pass
     `absorbing_boundary=True`.
 
+The reason, the table of what each `absorbing_boundary` and `metallic_boundaries`
+setting writes, and the other wave-port options are on
+[Wave ports in Palace](../palace_wave_ports.md).
+
 Material override precedence is separate; see [PR #277](https://github.com/gdsfactory/gsim/pull/277).
+
+## Superconducting layers
+
+`set_superconductor(layer, london_depth=..., thickness=None)` makes a conductor layer superconducting. Lengths are in um. `write_config()`
+then writes a lossless `Boundaries.Impedance` entry with the London surface inductance `Ls` (H per square) on the layer's surfaces, in
+place of its `Conductivity` or `PEC` entry. It applies to driven, eigenmode and boundary-mode simulations; electrostatic and
+magnetostatic ones refuse it. `thickness` defaults to the thickness of the layer in the stack, and a layer with zero thickness in the
+stack needs it. gsim has no table of London depths: use a value from a cited source. The depth in the example is only illustrative.
+
+```python
+import json
+from pathlib import Path
+
+import gdsfactory as gf
+from gsim.palace import DrivenSim
+
+gf.gpdk.PDK.activate()
+layer = gf.gpdk.LAYER.M1
+line = gf.Component()
+for y, width in ((0.0, 10.0), (31.0, 40.0), (-31.0, 40.0)):  # signal, two grounds (gap 6 um)
+    strip = line << gf.c.rectangle((300, width), centered=True, layer=layer)
+    strip.move((0, y))
+for name, x, orientation in (("o1", -150, 180), ("o2", 150, 0)):
+    line.add_port(name=name, center=(x, 0), width=10, orientation=orientation, port_type="electrical", layer=layer)
+
+sim = DrivenSim()
+sim.set_output_dir("superconducting-cpw")
+sim.set_geometry(line)
+sim.set_stack(substrate_thickness=2.0)
+sim.set_airbox(margin_x=0, margin_y=50.0, z_above=100.0, z_below=100.0)
+sim.add_cpw_port("o1", layer="metal1", s_width=10, gap_width=6, length=5.0)
+sim.add_cpw_port("o2", layer="metal1", s_width=10, gap_width=6, length=5.0)
+sim.set_driven(fmin=1e9, fmax=100e9, num_points=5)
+sim.set_superconductor("metal1", london_depth=0.1)  # lambda = 0.1 um, thickness from the stack
+sim.mesh(preset="coarse")
+config = json.loads(Path(sim.write_config()).read_text())  # nothing is solved or submitted
+print(config["Boundaries"]["Impedance"])  # one entry per face group, "Ls" in H per square
+```
+
+The value depends on how the layer is meshed: a planar sheet (`planar_conductors=True`) gets `mu0 (lambda / 2) coth(t / 2 lambda)`, each
+face of a 3D shell or of a 2D boundary-mode conductor gets `mu0 lambda coth(t / 2 lambda)`. Use the sheet for a film no thicker than
+lambda and the shell for a film at least 4 lambda thick; in between, neither is validated. `sim.superconductors.pop("metal1")` makes the
+layer normal metal again. The derivation, the comparison with a quasi-static London reference, the interaction with wave ports and
+what was not verified are on [Conductor models in Palace](../palace_conductors.md#superconducting-layers-london-penetration-depth).
+The same page lists the cloud runs that check the values against Palace.
+
+- [`SuperconductorConfig`][gsim.palace.SuperconductorConfig]
 
 ## Result validation
 
@@ -639,7 +759,11 @@ for port in ("o1", "o2"):
 ```
 
 The receiver copies the source's geometry, stack, airbox, PEC blocks, symmetry
-plane and port declarations. A port it declares itself, with the source's
+plane and port declarations. It also takes the source's superconducting layers
+(`set_superconductor`) as independent copies, like the material overrides; a
+different setting of its own is replaced, with a logged warning. They are not a
+mesh input, so changing them afterwards on either simulation never raises the
+mesh-changed error. A port it declares itself, with the source's
 geometry, keeps its own excitation, impedance and R/L/C; the other ports keep
 the source's settings but are not excited, whatever the source excites. A
 driven receiver needs at least one port it excites itself, declared with

@@ -19,6 +19,7 @@ from gsim.meep.materials import (
     _is_identity_axes,
     _resolved_to_material_data,
     _rotate_diagonal_tensor,
+    _rotated_diagonal,
     _validity_to_freq_range,
     dispersion_model_to_meep_poles,
     lorentzian_to_meep_poles,
@@ -441,6 +442,20 @@ class TestResolveMaterialsCaseInsensitive:
         assert "SiO2" in materials
         assert materials["SiO2"].epsilon_diag == pytest.approx([3.9, 3.9, 3.9])
 
+    def test_whitespace_in_used_name_matches_override_without_warning(self):
+        """A used name ' SiO2 ' matches override 'sio2' and does not warn."""
+        import warnings
+
+        overrides = {"sio2": MaterialProperties(permittivity=3.9)}
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            materials = resolve_materials(
+                {" SiO2 "}, overrides=overrides, wavelength_um=1.55
+            )
+        assert len(materials) == 1
+        (resolved,) = materials.values()
+        assert resolved.epsilon_diag == pytest.approx([3.9, 3.9, 3.9])
+
     def test_override_without_wavelength_legacy(self):
         """Case-insensitive override works in legacy (no wavelength) path."""
         overrides = {
@@ -526,3 +541,13 @@ class TestResolveMaterialsWithDispersionCaseInsensitive:
                 wavelength_um=1.55,
                 dispersion="false",
             )
+
+
+def test_rotated_tensor_has_rotated_diagonal_and_offdiagonal():
+    """Rotating diag(4, 4, 9) by 45 deg about x gives diag (4, 6.5, 6.5), yz -2.5."""
+    c = 0.5**0.5
+    axes = [[1.0, 0.0, 0.0], [0.0, c, -c], [0.0, c, c]]
+    diag = _rotated_diagonal([4.0, 4.0, 9.0], axes)
+    offdiag = _rotate_diagonal_tensor([4.0, 4.0, 9.0], axes)
+    assert diag == pytest.approx([4.0, 6.5, 6.5])
+    assert offdiag == pytest.approx([0.0, 0.0, -2.5])

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 from gsim.common import Geometry, LayerStack
 from gsim.common.cloud import CloudJobMixin
 from gsim.palace._mesh_reuse import PORT_LISTS
+from gsim.palace._superconductor import SuperconductorConfig
 from gsim.palace.models import (
     CPWPortConfig,
     ImpedanceBoundaryConfig,
@@ -47,6 +48,7 @@ from gsim.palace.solver_settings import SolverSettingsMixin
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    import plotly.graph_objects as go
     from gdsfactory.component import Component
 
     from gsim.palace._mesh_fingerprint import PortDeclaration
@@ -377,6 +379,7 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
         geometry: Geometry | None
         stack: LayerStack | None
         materials: dict[str, MaterialConfig]
+        superconductors: dict[str, SuperconductorConfig]
         refinement: RefinementConfig
         mesh_config: MeshConfig
         simulation_type: Literal[
@@ -385,6 +388,7 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
         absorbing_boundary: bool | None
         absorbing_order: Literal[1, 2]
         _pec_default_noted: bool
+        _superconductor_warned: set[str]
         _output_dir: Path | None
         _stack_kwargs: dict[str, Any]
         _airbox_config: dict[str, Any]
@@ -917,6 +921,75 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
                 inductance=inductance,
                 name=name,
             )
+        )
+
+    def set_superconductor(
+        self,
+        layer: str,
+        *,
+        london_depth: float,
+        thickness: float | None = None,
+    ) -> None:
+        """Make a conductor layer superconducting, by its London penetration depth.
+
+        ``write_config()`` then writes a lossless ``Boundaries.Impedance``
+        entry with the surface inductance ``Ls`` [H per square] on the layer's
+        surfaces, in place of the layer's ``Conductivity`` or ``PEC`` entry.
+        Nothing about Palace's reading of these entries was verified; the
+        model and its limits are in ``docs/palace_conductors.md``.
+
+        The value depends on how the layer is meshed, with the film thickness
+        ``t`` and the London depth ``lambda`` (``coth`` is the hyperbolic
+        cotangent, ``mu0`` the vacuum permeability):
+
+        - planar conductor (``planar_conductors=True``, or a layer thinner than
+          0.02 um): one sheet carrying the whole current,
+          ``Ls = mu0 (lambda / 2) coth(t / 2 lambda)``. Use it for
+          ``t <= lambda``.
+        - 3D conductor shell (the default): each face gets
+          ``Ls = mu0 lambda coth(t / 2 lambda)``. Use it for ``t >= 4 lambda``.
+        - boundary-mode (2D) conductor: each face as for the shell.
+
+        For a thin film the sheet tends to ``mu0 lambda^2 / t`` and each face to
+        twice that, so the two faces in parallel give the same film. Between
+        ``t = lambda``
+        and ``t = 4 lambda`` neither model is validated and errors may reach
+        about 20 %.
+
+        The conductors are the ones the stack names: a layer that is not a
+        conductor, or a zero-thickness layer with no ``thickness`` here, is
+        refused when the configuration is written. To make a layer normal
+        metal again, remove it with ``sim.superconductors.pop(layer)``.
+
+        Args:
+            layer: Name of a conductor layer of the stack.
+            london_depth: London penetration depth lambda [um], from a cited
+                source for the material, film and temperature. gsim has no
+                table of values. Values below 1e-4 um are refused: they are
+                meters.
+            thickness: Film thickness [um]. ``None`` (the default) takes the
+                layer's thickness in the stack.
+
+        Raises:
+            ValueError: For an electrostatic or magnetostatic simulation,
+                where Palace has no surface impedance, or for a London depth
+                or thickness that is not positive or is given in meters.
+
+        Example:
+            >>> sim.set_superconductor("metal1", london_depth=0.1)
+            >>> sim.set_superconductor("metal1", london_depth=0.2, thickness=0.1)
+        """
+        if self.simulation_type in ("electrostatic", "magnetostatic"):
+            raise ValueError(
+                "Superconducting layers do not apply to "
+                f"{self.simulation_type} simulations: Palace has no surface "
+                "impedance there. Use a driven, eigenmode or boundary-mode "
+                "simulation."
+            )
+        if not isinstance(layer, str) or not layer:
+            raise ValueError("layer must be the name of a stack layer")
+        self.superconductors[layer] = SuperconductorConfig(
+            london_depth=london_depth, thickness=thickness
         )
 
     def set_pn_junction(
@@ -1473,10 +1546,15 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
             self._resolve_stack()
 
         if self.stack is not None:
-            print_stack_table(self.stack)
+            # print_stack_table returns the table; it does not print it.
+            print(print_stack_table(self.stack))  # noqa: T201
 
-    def plot_stack(self) -> None:
+    def plot_stack(self) -> go.Figure | None:
         """Plot the layer stack visualization.
+
+        Returns:
+            The plotly figure, so it displays when it is the value of a
+            notebook cell. ``None`` when there is no stack.
 
         Example:
             >>> sim.plot_stack()
@@ -1487,7 +1565,8 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
             self._resolve_stack()
 
         if self.stack is not None:
-            plot_stack(self.stack)
+            return plot_stack(self.stack)
+        return None
 
     # -------------------------------------------------------------------------
     # Visualization
@@ -2005,6 +2084,10 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
                     eigensolver_ksp_tol=port_config.eigensolver_ksp_tol,
                     eigensolver_max_size=port_config.eigensolver_max_size,
                     eigensolver_verbose=port_config.eigensolver_verbose,
+                    eigensolver_max_its=port_config.eigensolver_max_its,
+                    eigensolver_complex_coarse_solve=(
+                        port_config.eigensolver_complex_coarse_solve
+                    ),
                     modes=port_config.modes,
                     excite_modes=port_config.excite_modes,
                     pilot_paths=port_config.pilot_paths,
@@ -2658,7 +2741,11 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
 
         Copied from the source, as independent copies that replace what this
         simulation had: the geometry, the stack and its settings, the
-        material overrides, the airbox, the PEC blocks, the symmetry plane,
+        material overrides, the superconducting layers (``set_superconductor``;
+        they are a property of the layers, like the material overrides, and
+        not an input of the mesh, so changing one never invalidates the mesh;
+        a warning is logged when this replaces a different setting of this
+        simulation), the airbox, the PEC blocks, the symmetry plane,
         the mesh settings the source's mesh was made with (as
         ``mesh_config``, after presets and auto-sizing) and the port
         declarations. The geometry copy is flat:
@@ -2832,6 +2919,9 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
         stack = None if source.stack is None else source.stack.model_copy(deep=True)
         stack_kwargs = copy.deepcopy(source._stack_kwargs)
         materials = {k: v.model_copy(deep=True) for k, v in source.materials.items()}
+        superconductors = {
+            k: v.model_copy(deep=True) for k, v in source.superconductors.items()
+        }
         airbox_config = copy.deepcopy(source._airbox_config)
         # The settings the source's mesh was made with, so ``mesh_config``
         # shows the receiver the sizes of the mesh it holds
@@ -2928,9 +3018,19 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
         )
 
         # 5. One assignment block; every value is a validated model already
+        if self.superconductors and self.superconductors != superconductors:
+            logger.warning(
+                "reuse_mesh: the superconducting layers %s of this %s are "
+                "replaced by those of the source %s (%s).",
+                sorted(self.superconductors),
+                name,
+                source_name,
+                sorted(superconductors) or "none",
+            )
         self.geometry = geometry
         self.stack = stack
         self.materials = materials
+        self.superconductors = superconductors
         self.mesh_config = mesh_config
         self._last_mesh_config = mesh_config.model_copy(deep=True)
         for kind, cfgs in ports.items():
@@ -3083,6 +3183,44 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
         """Keyword arguments only this problem type gives the config generator."""
         return {}
 
+    def _warn_superconductors(self, stack: LayerStack) -> None:
+        """Log what a superconducting layer's model does not cover, once each.
+
+        ``write_config()`` runs more than once per simulation (validation
+        writes it again), so each message is remembered by a key that holds the
+        layer and its settings: a changed setting is logged again.
+
+        Args:
+            stack: The resolved layer stack.
+        """
+        if not self.superconductors or self._last_mesh_result is None:
+            return
+        from gsim.palace._superconductor import (
+            resolve_superconductors,
+            superconductor_messages,
+        )
+
+        uses = resolve_superconductors(
+            self.superconductors,
+            self._last_mesh_result.groups or {},
+            stack,
+            self.simulation_type,
+        )
+        driven = self._get_problem_settings("driven")
+        wave_ports = bool(getattr(self, "wave_ports", None)) or any(
+            p.port_type == PortType.WAVEPORT for p in self._last_ports
+        )
+        messages = superconductor_messages(
+            uses,
+            simulation_type=self.simulation_type,
+            wave_ports=wave_ports,
+            waveport_boundary=driven.waveport_boundary if driven is not None else "pec",
+        )
+        for key, message in messages.items():
+            if key not in self._superconductor_warned:
+                self._superconductor_warned.add(key)
+                logger.warning("%s", message)
+
     def write_config(
         self,
         *,
@@ -3184,7 +3322,9 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
             metallic_boundaries=metallic,
             **self._config_options(),
             magnetostatic_config=self._get_problem_settings("magnetostatic"),
+            superconductors=self.superconductors,
         )
+        self._warn_superconductors(stack)
 
         # Validate mesh and config unless this is a photonic workflow.
         if not photonic and validate_mesh:
@@ -3254,9 +3394,9 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
                 If provided, runs Palace directly and overrides
                 ``use_apptainer``.
                 If None, tries PALACE_EXECUTABLE, then ``./bin/palace``,
-                then ``palace`` on PATH.
-            use_apptainer: If True (default), run via Apptainer using SIF file.
-                If False, run Palace executable directly.
+                then PALACE_BIN, then ``palace`` on PATH.
+            use_apptainer: If True, run via Apptainer using SIF file.
+                If False (default), run Palace executable directly.
                 Ignored when ``palace_executable`` is explicitly provided.
             num_processes: Number of MPI processes. If None (default), a
                 problem-size-aware default is chosen: 2D mode-analysis runs
@@ -3293,17 +3433,20 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
                 whether the runtime or the model is at fault.
 
         Example:
-            >>> # Using Apptainer (default)
+            >>> # Using Apptainer with PALACE_SIF
             >>> import os
             >>> os.environ["PALACE_SIF"] = "/path/to/Palace.sif"
-            >>> results = sim.run_local()
+            >>> results = sim.run_local(use_apptainer=True)
             >>>
-            >>> # Using Apptainer with explicit path
-            >>> results = sim.run_local(palace_sif_path="/path/to/Palace.sif")
+            >>> # Using Apptainer with an explicit SIF path
+            >>> results = sim.run_local(
+            ...     use_apptainer=True, palace_sif_path="/path/to/Palace.sif"
+            ... )
             >>>
             >>> # Auto-discovery with no options:
-            >>> # prefers local ./bin/palace if present,
-            >>> # otherwise falls back to local SIF or PATH executable
+            >>> # PALACE_EXECUTABLE, then local ./bin/palace, then PALACE_BIN,
+            >>> # then palace on PATH
+            >>> # (a SIF is used only with use_apptainer=True)
             >>> results = sim.run_local()
             >>>
             >>> # Using direct Palace with custom executable path
@@ -3408,11 +3551,21 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
         run_config = config_path
         local_config = None
         config_text = config_path.read_text()
-        if '"Crack"' in config_text:
+        has_crack = '"Crack"' in config_text
+        # The version is asked for only when something depends on it.
+        version = launch_version(launch) if has_crack or self.superconductors else None
+        if has_crack:
             config = json.loads(config_text)
-            stripped = strip_crack(config, launch_version(launch))
+            stripped = strip_crack(config, version)
             if stripped is not config:
                 local_config = stripped
+        if self.superconductors and json.loads(config_text).get("Boundaries", {}).get(
+            "Impedance"
+        ):
+            from gsim.palace._superconductor import version_warning
+
+            if message := version_warning(version):
+                logger.warning("%s", message)
 
         try:
             if local_config is not None:
@@ -3652,6 +3805,8 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
         eigensolver_ksp_tol: float | None = None,
         eigensolver_max_size: int | None = None,
         eigensolver_verbose: int | None = None,
+        eigensolver_max_its: int | None = None,
+        eigensolver_complex_coarse_solve: bool | None = None,
     ) -> None:
         """Add a single element wave port.
 
@@ -3680,6 +3835,17 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
                 pick its own default.
             eigensolver_verbose: Palace Verbose level for this port's
                 mode solve. None uses Palace's own default.
+            eigensolver_max_its: Palace MaxIts (GMRES iteration limit of
+                the linear solve inside the eigenvalue iteration) for this
+                port's mode solve. None uses Palace's own default (45).
+                Raise it when the two ends of a uniform line report
+                different propagation constants in ``palace.log``.
+            eigensolver_complex_coarse_solve: Palace ComplexCoarseSolve for
+                this port's mode solve: True factorizes the complex system
+                exactly, False uses a real-valued approximation. None
+                inherits the simulation's linear-solver setting
+                (``complex_coarse_solve``, True by default). Needs Palace
+                v0.19 or later.
 
         Example:
             >>> sim.add_wave_port(
@@ -3708,6 +3874,8 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
                 eigensolver_ksp_tol=eigensolver_ksp_tol,
                 eigensolver_max_size=eigensolver_max_size,
                 eigensolver_verbose=eigensolver_verbose,
+                eigensolver_max_its=eigensolver_max_its,
+                eigensolver_complex_coarse_solve=eigensolver_complex_coarse_solve,
             )
         )
 
@@ -3730,6 +3898,8 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
         eigensolver_ksp_tol: float | None = None,
         eigensolver_max_size: int | None = None,
         eigensolver_verbose: int | None = None,
+        eigensolver_max_its: int | None = None,
+        eigensolver_complex_coarse_solve: bool | None = None,
     ) -> None:
         """Add a wave port that follows several modes on one port face.
 
@@ -3776,6 +3946,9 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
             eigensolver_ksp_tol: Palace KSPTol of the mode solve.
             eigensolver_max_size: Palace MaxSize of the mode solve.
             eigensolver_verbose: Palace Verbose level of the mode solve.
+            eigensolver_max_its: Palace MaxIts of the mode solve.
+            eigensolver_complex_coarse_solve: Palace ComplexCoarseSolve of
+                the mode solve (Palace v0.19 or later).
 
         Raises:
             ValueError: If this is not a driven simulation, or the modes,
@@ -3821,6 +3994,8 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
             eigensolver_ksp_tol=eigensolver_ksp_tol,
             eigensolver_max_size=eigensolver_max_size,
             eigensolver_verbose=eigensolver_verbose,
+            eigensolver_max_its=eigensolver_max_its,
+            eigensolver_complex_coarse_solve=eigensolver_complex_coarse_solve,
         )
         self.wave_ports = [p for p in self.wave_ports if p.name != name]
         self.wave_ports.append(config)
@@ -3843,6 +4018,14 @@ class _PalaceSimBase(PalaceSimMixin, BaseModel):
     geometry: Geometry | None = None
     stack: LayerStack | None = None
     materials: dict[str, MaterialConfig] = Field(default_factory=dict)
+    superconductors: dict[str, SuperconductorConfig] = Field(
+        default_factory=dict,
+        description=(
+            "Superconducting conductor layers by stack layer name, set with "
+            "``set_superconductor``. A public field, so it survives saved "
+            "settings (``model_dump_json`` / ``model_validate``)."
+        ),
+    )
     refinement: RefinementConfig = Field(default_factory=RefinementConfig)
     # Defaults set by each problem class
     simulation_type: Literal[
@@ -3875,6 +4058,8 @@ class _PalaceSimBase(PalaceSimMixin, BaseModel):
     _output_dir: Path | None = PrivateAttr(default=None)
     _configured_ports: bool = PrivateAttr(default=False)
     _pec_default_noted: bool = PrivateAttr(default=False)
+    # Keys of the superconducting-layer warnings already logged
+    _superconductor_warned: set[str] = PrivateAttr(default_factory=set)
     _last_mesh_result: Any = PrivateAttr(default=None)
     # The mesh settings the last mesh was made with, after presets and
     # auto-sizing; ``mesh_config`` holds only what the user set

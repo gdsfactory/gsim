@@ -82,6 +82,24 @@ def test_first_import_is_pointed_at_scipy_openblas32(fresh_devsim):
     assert os.environ["DEVSIM_BLAS_SUFFIX"] == "_"
 
 
+@pytest.mark.parametrize(
+    "stem",
+    [
+        "libscipy_openblas",  # Linux, macOS, and Windows up to 0.3.34.481.3
+        "scipy_openblas",  # Windows from 0.3.34.481.4
+    ],
+)
+def test_either_library_name_is_found(fresh_devsim, stem):
+    from gsim.tcad import runtime
+
+    fresh_devsim.unlink()
+    library = fresh_devsim.with_name(f"{stem}{runtime._SHARED_LIBRARY_SUFFIX}")
+    library.touch()
+    runtime._select_math_libraries()
+    assert os.environ["DEVSIM_MATH_LIBS"] == str(library)
+    assert os.environ["DEVSIM_BLAS_PREFIX"] == "scipy_"
+
+
 @pytest.mark.usefixtures("fresh_devsim")
 def test_a_chosen_math_library_is_left_alone(monkeypatch):
     from gsim.tcad.runtime import _select_math_libraries
