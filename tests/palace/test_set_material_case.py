@@ -17,7 +17,7 @@ import gdsfactory as gf
 import pytest
 
 from gsim.common.stack import get_stack
-from gsim.palace import DrivenSim
+from gsim.palace import BoundaryModeSim, DrivenSim
 
 BASE_LOGGER = "gsim.palace.base"
 
@@ -171,6 +171,36 @@ def test_last_case_variant_wins(tmp_path, overrides, expected):
 
     assert set(_conductivities(config)) == {expected}
     assert _via_conductivities(config) == [expected]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ([("oxide", 3.0), ("SiO2", 4.0)], 4.0),
+        ([("SiO2", 3.0), ("oxide", 4.0), ("SiO2", 5.0)], 5.0),
+    ],
+    ids=["retained-alias", "repeated-canonical-name"],
+)
+def test_last_pdk_alias_override_reaches_background(tmp_path, overrides, expected):
+    sim = BoundaryModeSim()
+    sim.set_output_dir(str(tmp_path))
+    sim.set_geometry(gf.c.rectangle((60, 10), centered=True, layer=gf.gpdk.LAYER.M1))
+    sim.set_stack(pdk_authoritative=True)
+    for name, permittivity in overrides:
+        sim.set_material(name, permittivity=permittivity)
+    sim.set_airbox(margin_x=0, margin_y=10, z_above=20, z_below=10, material="oxide")
+    sim.set_cross_section("x=0")
+    sim.set_boundary_mode(freq=10e9, num_modes=1)
+    sim.mesh(preset="coarse", verbose=False)
+
+    background_attribute = sim.mesh_groups["volumes"]["oxide"]["phys_group"]
+    config = json.loads(sim.write_config().read_text())
+    (background,) = [
+        material
+        for material in config["Domains"]["Materials"]
+        if background_attribute in material["Attributes"]
+    ]
+    assert background["Permittivity"] == expected
 
 
 # ---------------------------------------------------------------------------

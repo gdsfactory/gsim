@@ -245,6 +245,7 @@ def _apply_material_overrides(
             candidates[name] = None
             stack.materials[name] = props.to_dict()
         elif keep_override_key:
+            candidates[name] = None
             stack.materials[name] = props.to_dict()
     return unmatched
 
@@ -1173,10 +1174,8 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
             else:
                 resolved_type = "dielectric"
 
-        # Keep one spelling per name: the latest call wins.
-        for existing in [
-            k for k in self.materials if k != name and k.lower() == name.lower()
-        ]:
+        # Keep one spelling per name and move it after earlier alias overrides.
+        for existing in [key for key in self.materials if key.lower() == name.lower()]:
             del self.materials[existing]
         self.materials[name] = MaterialConfig(
             type=resolved_type,
