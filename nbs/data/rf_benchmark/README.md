@@ -45,6 +45,12 @@ with, and one row per compared quantity. `schema.json` is the JSON Schema every 
 | `cpw_gssg_tied.json`            | reported (uniform-line consistency of terminal wave ports) | `docs/terminal_wave_ports.md`, section 12 |
 | `cst_cpw.json`, `gfem_cpw.json` | planned (no rows)                                          | to be agreed                              |
 
+`bj2012_rf_tolerances.json` is not a case file and is not checked against `schema.json`. It holds the agreement
+tolerances of the ours-versus-paper table of the Baehr-Jones electrode (Step 10 of the details notebook), the row of
+each column of the table, and the tolerance of the regression check. The tolerances were fixed before the table's
+loaded-line and bandwidth numbers were computed. The table has two columns for ours: the nominal one (bulk aluminum, a
+prediction) and the fit (an effective conductivity fitted to the paper's metal-only resistance, not a prediction).
+
 After a cloud batch of the electrode notebook, `bj2012_electrode/` holds the raw S-parameters (`J2.s2p`, `J3.s2p`) and a
 `provenance.json`. They are written by the notebook's storing cell when `RUN_CLOUD` is on.
 
