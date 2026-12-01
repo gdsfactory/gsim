@@ -886,10 +886,17 @@ def test_drive_power_per_length_is_public():
 # --------------------------------------------------------------- materials
 
 
-def test_an_anisotropic_conductivity_matters_only_on_the_heater():
+def test_an_anisotropic_conductivity_is_rejected_on_the_heater_and_the_core():
+    # The core's constant permittivity keeps its conductivity in the optical
+    # permittivity, and the femwell Mode solve has no single value for a
+    # tensor: it raises instead of taking one component.
     sim = femwell_sim()
     sim.solver(mesh_preset="coarse")
     stack_of(sim).materials["si_core"]["conductivity"] = [1e3, 1e3, 10.0]
+    with pytest.raises(ValueError, match=r"si_core.*anisotropic conductivity"):
+        sim.solve(wavelength_um=WAVELENGTH)
+    # A scalar override replaces the tensor, and the solve runs.
+    sim.materials["si_core"] = {"conductivity": 1e3}
     assert 15.0 < sim.solve(wavelength_um=WAVELENGTH).p_pi_mw < 30.0
 
     sim = femwell_sim()
