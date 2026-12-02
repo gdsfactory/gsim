@@ -301,12 +301,16 @@ def _check_threshold(threshold: object) -> float:
     ok = isinstance(
         threshold, (int, float, np.integer, np.floating)
     ) and not isinstance(threshold, bool)
-    if not ok or not (0.0 < float(threshold) < 1.0):  # NaN fails the comparison
+    try:
+        value = float(threshold) if ok else np.nan
+    except OverflowError:  # an int too large for a float
+        value = np.nan
+    if not 0.0 < value < 1.0:  # NaN fails the comparison
         raise ValueError(
             f"threshold must be a real number in (0, 1), got {threshold!r}; "
             "a cumulative fraction can never exceed 1"
         )
-    return float(threshold)
+    return value
 
 
 def _check_array(name: str, value: ArrayLike, *, is_y: bool) -> np.ndarray:

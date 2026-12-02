@@ -217,9 +217,9 @@ A. Duffy and A. Orlandi, *ACES Journal* 21(2), 164–172 (2006),
 Keep what a validation exercise showed, and on what evidence, in one file: the intended use, acceptance criteria
 declared before comparing, the validated range, the reference data's source and digest, the FSV comparisons and
 convergence studies, and the solver and inputs. The record evaluates each criterion as met, not met or not evaluated and
-lists the ones not met as caveats. It gives no overall verdict, so `if record.caveats:` is your gate. The fields follow
-the NASA-STD-7009B requirements for those themes, listed in the `gsim.common.validation_record` reference. The record is
-evidence for a credibility assessment, not the assessment.
+lists the ones not met or not evaluated as caveats. It gives no overall verdict, so `if record.caveats:` is your gate.
+The fields follow the NASA-STD-7009B requirements for those themes, listed in the `gsim.common.validation_record`
+reference. The record is evidence for a credibility assessment, not the assessment.
 
 ```python
 from gsim.common.validation_record import (

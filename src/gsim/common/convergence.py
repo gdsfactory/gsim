@@ -146,6 +146,21 @@ class ConvergenceStudy:
         return None
 
 
+def _converged_level(change_from_finest: np.ndarray, tol: float) -> int | None:
+    """Coarsest level from which every level is within ``tol`` of the finest.
+
+    The finest level itself is excluded; ``None`` when even the next to finest
+    is not within ``tol``.
+    """
+    level = None
+    for i in range(len(change_from_finest) - 2, -1, -1):
+        if change_from_finest[i] <= tol:
+            level = i
+        else:
+            break
+    return level
+
+
 def _pair(
     a: np.ndarray, b: np.ndarray, valid_a: np.ndarray, valid_b: np.ndarray
 ) -> np.ndarray:
@@ -280,12 +295,7 @@ def convergence_study(
     step_change = np.array([np.nanmax(p) for p in steps])
     finest_change = np.array([*(np.nanmax(p) for p in from_finest), 0.0])
 
-    level = None
-    for i in range(n_levels - 2, -1, -1):
-        if finest_change[i] <= tol_value:
-            level = i
-        else:
-            break
+    level = _converged_level(finest_change, tol_value)
 
     return ConvergenceStudy(
         refinement=_readonly(ref),

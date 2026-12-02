@@ -43,8 +43,8 @@ What each field records:
       the inputs and the run settings (STD 4.3.2b, M&S 24 and 25).
     - ``assumptions``: assumptions and abstractions of the model, such as 2D
       against 3D, the material model or the absorbing layer (M&S 11).
-    - caveats, the criteria not met, are listed by :attr:`ValidationRecord.caveats`
-      (M&S 32a).
+    - caveats, the criteria not met or not evaluated, are listed by
+      :attr:`ValidationRecord.caveats` (M&S 32a).
 
 Outcomes, caveats and notes:
     :attr:`ValidationRecord.outcomes` evaluates each criterion to one of
@@ -146,15 +146,15 @@ import os
 import re
 import struct
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import MISSING, dataclass, field, fields
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Literal, NoReturn
+from typing import Any, ClassVar, Literal, NoReturn
 
 import numpy as np
 from numpy.typing import ArrayLike
 
-from gsim.common.convergence import ConvergenceStudy
+from gsim.common.convergence import ConvergenceStudy, _converged_level
 from gsim.common.fsv import (
     CONFIDENCE_CATEGORIES,
     FSVComparison,
@@ -274,7 +274,11 @@ def _is_real(value: object) -> bool:
 
 def _number(where: str, value: Any) -> int | float:
     """Check a finite real number (not a bool); store it as a Python number."""
-    if not _is_real(value) or not math.isfinite(float(value)):
+    try:
+        finite = _is_real(value) and math.isfinite(float(value))
+    except OverflowError:  # an int too large for a float
+        finite = False
+    if not finite:
         raise ValueError(f"{where} must be a finite real number, got {value!r}")
     if isinstance(value, (int, np.integer)):
         return int(value)
@@ -381,11 +385,8 @@ class RangeAxis:
         _set(self, "low", low)
         _set(self, "high", high)
         if self.points is not None:
-            if isinstance(self.points, (str, bytes)) or not isinstance(
-                self.points, Iterable
-            ):
-                raise ValueError("RangeAxis.points must be a sequence or None")
-            pts = tuple(float(_number("RangeAxis.points item", p)) for p in self.points)
+            items = _items("RangeAxis.points", self.points, (int, float, np.number))
+            pts = tuple(float(_number("RangeAxis.points item", p)) for p in items)
             if not pts:
                 raise ValueError("RangeAxis.points must not be empty")
             if any(not low <= p <= high for p in pts):
@@ -556,6 +557,7 @@ class FSVCriterion:
         statement: Text shown for the criterion; generated when ``None``.
     """
 
+    kind: ClassVar[str] = "fsv"
     quantity: str
     reference: str | None = None
     measure: Literal["adm", "fdm", "gdm"]
@@ -608,6 +610,7 @@ class ConvergenceCriterion:
         statement: Text shown for the criterion; generated when ``None``.
     """
 
+    kind: ClassVar[str] = "convergence"
     quantity: str
     parameter: str | None = None
     condition: Literal["converged", "uncertainty"]
@@ -668,6 +671,7 @@ class AssertedCriterion:
         evidence: Where the outcome comes from.
     """
 
+    kind: ClassVar[str] = "asserted"
     quantity: str | None = None
     category: Literal["verification", "validation", "uncertainty"]
     statement: str
@@ -739,7 +743,7 @@ def _convergence_statement(c: ConvergenceCriterion) -> str:
     if c.condition == "converged":
         text = f"{c.quantity!r} converged within each study's tol"
     else:
-        text = f"{c.quantity!r} numerical uncertainty \u2264 {c.bound:g} ({c.change})"
+        text = f"{c.quantity!r} numerical uncertainty \u2264 {c.bound!r} ({c.change})"
     if c.parameter is not None:
         text += f" for {c.parameter!r}"
     return text
@@ -806,15 +810,6 @@ class ValidationRecord:
         references = _items("references", self.references, Reference)
         comparisons = _items("comparisons", self.comparisons, Comparison)
         convergence = _items("convergence", self.convergence, ConvergenceEntry)
-        for field_name, value in (
-            ("quantities", quantities),
-            ("criteria", criteria),
-            ("validated_range", axes),
-            ("references", references),
-            ("comparisons", comparisons),
-        ):
-            if not value:
-                raise ValueError(f"{field_name} must not be empty")
         if not isinstance(self.solver, SolverInfo):
             raise ValueError(
                 f"solver must be a SolverInfo, got {type(self.solver).__name__}"
@@ -828,6 +823,8 @@ class ValidationRecord:
             ("convergence", convergence),
             ("assumptions", assumptions),
         ):
+            if not value and name not in ("convergence", "assumptions"):
+                raise ValueError(f"{name} must not be empty")
             _set(self, name, value)
 
         q_names = [q.name for q in quantities]
@@ -972,12 +969,12 @@ class ValidationRecord:
             if crit.condition == "converged":
                 ok = s.converged
                 level = f"level {s.converged_level}" if ok else "no converged level"
-                details.append(f"{e.parameter}: {level}, tol {s.tol:g} ({s.change})")
+                details.append(f"{e.parameter}: {level}, tol {s.tol!r} ({s.change})")
             else:
                 ok = s.uncertainty <= float(crit.bound or 0.0)
                 details.append(
-                    f"{e.parameter}: uncertainty {s.uncertainty:.6g}, "
-                    f"bound {crit.bound:g} ({s.change})"
+                    f"{e.parameter}: uncertainty {float(s.uncertainty)!r}, "
+                    f"bound {crit.bound!r} ({s.change})"
                 )
             oks.append(ok)
         return CriterionOutcome(
@@ -992,10 +989,8 @@ class ValidationRecord:
     def to_dict(self) -> dict[str, Any]:
         """Return the JSON-ready document of the record, header first.
 
-        The document holds the constructor fields only (see
-        :func:`write_validation_record` for the layout): nested lists, Python
-        scalars, and ``None`` for NaN in ``pointwise_step_change``. It shares
-        no memory with the record.
+        The layout is described in :func:`write_validation_record`. The
+        document shares no memory with the record.
 
         Returns:
             The document that :func:`write_validation_record` serialises.
@@ -1016,28 +1011,18 @@ class ValidationRecord:
             "not_validated": self.not_validated,
             "references": [_flat_dict(r) for r in self.references],
             "comparisons": [
-                {
-                    "quantity": c.quantity,
-                    "reference": c.reference,
-                    "axis": c.axis,
-                    "fsv": _fsv_dict(f"comparisons[{i}].fsv", c.fsv),
-                }
+                {**_flat_dict(c), "fsv": _fsv_dict(f"comparisons[{i}].fsv", c.fsv)}
                 for i, c in enumerate(self.comparisons)
             ],
             "convergence": [
                 {
-                    "quantity": e.quantity,
-                    "parameter": e.parameter,
-                    "parameter_unit": e.parameter_unit,
+                    **_flat_dict(e),
                     "study": _study_dict(f"convergence[{i}].study", e.study),
                 }
                 for i, e in enumerate(self.convergence)
             ],
             "solver": {
-                "name": self.solver.name,
-                "version": self.solver.version,
-                "gsim_version": self.solver.gsim_version,
-                "input_digest": self.solver.input_digest,
+                **_flat_dict(self.solver),
                 "settings": dict(self.solver.settings),
             },
         }
@@ -1046,10 +1031,8 @@ class ValidationRecord:
     def from_dict(cls, document: Mapping[str, Any]) -> ValidationRecord:
         """Rebuild a record from the document of :meth:`to_dict`.
 
-        Every object is rebuilt through its constructor, so the construction
-        checks run again, and the stored derived fields are checked against a
-        recomputation (see :func:`write_validation_record`). This is what
-        :func:`read_validation_record` calls after parsing the file.
+        The checks and the layout are described in
+        :func:`write_validation_record`.
 
         Args:
             document: The parsed JSON document, header included.
@@ -1106,20 +1089,14 @@ class ValidationRecord:
         return tuple(notes)
 
 
+# The results inside a record are arrays, so a record cannot be hashed; the
+# dataclass would otherwise generate a __hash__ that fails only when called.
+ValidationRecord.__hash__ = None  # ty: ignore[invalid-assignment]
+
+
 # --- record file ----------------------------------------------------------------------
 
-_KINDS = ("fsv", "convergence", "asserted")
-_TOP_REQUIRED = (
-    "name",
-    "intended_use",
-    "quantities",
-    "criteria",
-    "validated_range",
-    "references",
-    "comparisons",
-    "solver",
-)
-_TOP_OPTIONAL = ("assumptions", "not_validated", "convergence")
+_CRITERIA = {c.kind: c for c in (FSVCriterion, ConvergenceCriterion, AssertedCriterion)}
 # The six histogram fractions sum to 1 within a few rounding errors of 1.1e-16 each;
 # 1e-12 refuses a hand edit without refusing a rounded sum. The exact match with
 # the recomputed histogram is checked as well.
@@ -1134,13 +1111,6 @@ def _join(where: str, key: object) -> str:
 def _fail(where: str, message: str) -> NoReturn:
     """Raise ``ValueError`` whose message starts with the JSON path."""
     raise ValueError(f"{where}: {message}" if where else message)
-
-
-def _finite(where: str, value: object) -> float:
-    """Return ``value`` as a finite float or raise naming ``where``."""
-    if not _is_real(value) or not math.isfinite(float(value)):  # ty: ignore[invalid-argument-type]
-        _fail(where, f"must be a finite number, got {value!r}")
-    return float(value)  # ty: ignore[invalid-argument-type]
 
 
 def _flat_dict(obj: object) -> dict[str, Any]:
@@ -1158,13 +1128,7 @@ def _axis_dict(axis: RangeAxis) -> dict[str, Any]:
 
 def _criterion_dict(crit: AcceptanceCriterion) -> dict[str, Any]:
     """Document of a criterion: ``kind`` first, then its fields."""
-    if isinstance(crit, FSVCriterion):
-        kind = "fsv"
-    elif isinstance(crit, ConvergenceCriterion):
-        kind = "convergence"
-    else:
-        kind = "asserted"
-    return {"kind": kind, **_flat_dict(crit)}
+    return {"kind": crit.kind, **_flat_dict(crit)}
 
 
 def _finite_list(where: str, a: np.ndarray) -> list:
@@ -1179,7 +1143,7 @@ def _finite_list(where: str, a: np.ndarray) -> list:
 def _measure_dict(where: str, m: FSVMeasure) -> dict[str, Any]:
     """Document of one FSV measure."""
     return {
-        "mean": _finite(f"{where}.mean", m.mean),
+        "mean": float(_number(f"{where}.mean", m.mean)),
         "grade": int(m.grade),
         "spread": int(m.spread),
         "histogram": _finite_list(f"{where}.histogram", m.histogram),
@@ -1190,7 +1154,7 @@ def _measure_dict(where: str, m: FSVMeasure) -> dict[str, Any]:
 def _fsv_dict(where: str, c: FSVComparison) -> dict[str, Any]:
     """Document of an FSV comparison."""
     return {
-        "threshold": _finite(f"{where}.threshold", c.threshold),
+        "threshold": float(_number(f"{where}.threshold", c.threshold)),
         "breakpoint": int(c.breakpoint),
         "gdm": _measure_dict(f"{where}.gdm", c.gdm),
         "adm": _measure_dict(f"{where}.adm", c.adm),
@@ -1207,7 +1171,7 @@ def _study_dict(where: str, s: ConvergenceStudy) -> dict[str, Any]:
     nullable = pointwise.astype(object)
     nullable[np.isnan(pointwise)] = None
     return {
-        "tol": _finite(f"{where}.tol", s.tol),
+        "tol": float(_number(f"{where}.tol", s.tol)),
         "change": s.change,
         "converged_level": None
         if s.converged_level is None
@@ -1261,16 +1225,28 @@ def _build(where: str, factory: Any, **kwargs: Any) -> Any:
         raise ValueError(message) from exc
 
 
+def _fields(
+    where: str, doc: object, cls: type, extra_required: Sequence[str] = ()
+) -> dict[str, Any]:
+    """Check the keys of ``doc`` against the fields of ``cls``; return a copy.
+
+    A field without a default is required, and so is each of ``extra_required``
+    (a written file always holds every field).
+    """
+    flds = fields(cls)  # ty: ignore[invalid-argument-type]
+    required = [
+        f.name for f in flds if f.default is MISSING and f.default_factory is MISSING
+    ]
+    required += [k for k in extra_required if k not in required]
+    optional = [f.name for f in flds if f.name not in required]
+    return dict(_take(doc, where, required, optional))
+
+
 def _object(
-    where: str,
-    doc: object,
-    factory: Any,
-    required: Sequence[str],
-    optional: Sequence[str] = (),
+    where: str, doc: object, factory: Any, extra_required: Sequence[str] = ()
 ) -> Any:
     """Check the keys of ``doc`` and build ``factory(**doc)``."""
-    d = _take(doc, where, required, optional)
-    return _build(where, factory, **d)
+    return _build(where, factory, **_fields(where, doc, factory, extra_required))
 
 
 def _int(where: str, value: object) -> int:
@@ -1333,7 +1309,7 @@ def _fsv_measure_from(
         )
     if (pointwise < 0.0).any():
         _fail(_join(where, "pointwise"), "must be non-negative")
-    mean = _finite(_join(where, "mean"), d["mean"])
+    mean = float(_number(_join(where, "mean"), d["mean"]))
     ints: dict[str, int] = {}
     for key in ("grade", "spread"):
         value = _int(_join(where, key), d[key])
@@ -1420,7 +1396,7 @@ def _study_from(where: str, doc: object) -> ConvergenceStudy:
             "pointwise_step_change",
         ),
     )
-    tol = _finite(_join(where, "tol"), d["tol"])
+    tol = float(_number(_join(where, "tol"), d["tol"]))
     if not tol > 0.0:
         _fail(_join(where, "tol"), f"must be positive, got {tol!r}")
     change = d["change"]
@@ -1474,12 +1450,7 @@ def _study_from(where: str, doc: object) -> ConvergenceStudy:
             _fail(
                 level_where, f"must be None or a level from 0 to {n - 2}, got {stored}"
             )
-    level = None
-    for i in range(n - 2, -1, -1):
-        if from_finest[i] <= tol:
-            level = i
-        else:
-            break
+    level = _converged_level(from_finest, tol)
     if stored != level:
         _fail(
             level_where,
@@ -1506,55 +1477,35 @@ def _criterion_from(where: str, doc: object) -> AcceptanceCriterion:
     if "kind" not in doc:
         _fail(kind_where, "required key is missing")
     kind = doc["kind"]
-    if kind not in _KINDS:
-        _fail(kind_where, f"unknown kind {kind!r}; known kinds: {', '.join(_KINDS)}")
-    body = {k: v for k, v in doc.items() if k != "kind"}
+    if kind not in _CRITERIA:
+        known = ", ".join(_CRITERIA)
+        _fail(kind_where, f"unknown kind {kind!r}; known kinds: {known}")
+    cls = _CRITERIA[kind]
+    body = _fields(where, {k: v for k, v in doc.items() if k != "kind"}, cls)
     if kind == "fsv":
-        c = _take(
-            doc,
-            where,
-            ("kind", "quantity", "measure", "statistic", "limit"),
-            ("reference", "statement"),
-        )
+        # Name the limit's own path; the constructor reports the criterion only.
         limit_where = _join(where, "limit")
-        limit = c["limit"]
-        if c["statistic"] == "mean_category":
+        limit = body["limit"]
+        if body["statistic"] == "mean_category":
             if not isinstance(limit, str):
                 _fail(limit_where, f"must be a category label, got {limit!r}")
         elif not isinstance(limit, int) or isinstance(limit, bool):
             _fail(limit_where, f"must be an integer from 1 to 6, got {limit!r}")
-        return _build(where, FSVCriterion, **body)
-    if kind == "convergence":
-        _take(
-            doc,
-            where,
-            ("kind", "quantity", "condition"),
-            ("parameter", "bound", "change", "statement"),
-        )
-        return _build(where, ConvergenceCriterion, **body)
-    _take(
-        doc,
-        where,
-        ("kind", "category", "statement"),
-        ("quantity", "met", "evidence"),
-    )
-    return _build(where, AssertedCriterion, **body)
+    return _build(where, cls, **body)
 
 
 def _comparison_from(where: str, doc: object) -> Comparison:
     """Rebuild a comparison with its FSV result."""
-    d = _take(doc, where, ("quantity", "reference", "fsv"), ("axis",))
-    fsv = _fsv_from(_join(where, "fsv"), d["fsv"])
-    kwargs = {k: v for k, v in d.items() if k != "fsv"}
-    return _build(where, Comparison, fsv=fsv, **kwargs)
+    d = _fields(where, doc, Comparison)
+    d["fsv"] = _fsv_from(_join(where, "fsv"), d["fsv"])
+    return _build(where, Comparison, **d)
 
 
 def _entry_from(where: str, doc: object) -> ConvergenceEntry:
     """Rebuild a convergence entry with its study."""
-    d = _take(doc, where, ("quantity", "parameter", "study"), ("parameter_unit",))
-    study = _study_from(_join(where, "study"), d["study"])
-    kwargs = {k: v for k, v in d.items() if k != "study"}
-    return _build(where, ConvergenceEntry, study=study, **kwargs)
+    d = _fields(where, doc, ConvergenceEntry)
+    d["study"] = _study_from(_join(where, "study"), d["study"])
+    return _build(where, ConvergenceEntry, **d)
 
 
 def _record_from_document(document: object) -> ValidationRecord:
@@ -1580,56 +1531,23 @@ def _record_from_document(document: object) -> ValidationRecord:
             f"{version!r} is not supported; this reader understands integer "
             f"versions 1 to {VALIDATION_RECORD_VERSION}",
         )
-    d = _take(
-        document,
-        "",
-        ("format", "version", *_TOP_REQUIRED),
-        _TOP_OPTIONAL,
-    )
-    kwargs: dict[str, Any] = {
-        "name": d["name"],
-        "intended_use": d["intended_use"],
-        "quantities": _each(
-            "quantities",
-            d["quantities"],
-            lambda w, v: _object(
-                w, v, OutputQuantity, ("name", "unit"), ("definition",)
-            ),
-        ),
-        "criteria": _each("criteria", d["criteria"], _criterion_from),
-        "validated_range": _each(
-            "validated_range",
-            d["validated_range"],
-            lambda w, v: _object(
-                w, v, RangeAxis, ("name", "unit", "low", "high"), ("points",)
-            ),
-        ),
-        "references": _each(
-            "references",
-            d["references"],
-            lambda w, v: _object(
-                w,
-                v,
-                Reference,
-                ("label", "kind", "source"),
-                ("uncertainty", "digest"),
-            ),
-        ),
-        "comparisons": _each("comparisons", d["comparisons"], _comparison_from),
-        "solver": _object(
-            "solver",
-            d["solver"],
-            SolverInfo,
-            ("name", "gsim_version"),
-            ("version", "input_digest", "settings"),
-        ),
+    d = _fields("", document, ValidationRecord, ("format", "version"))
+    del d["format"], d["version"]
+    builders = {
+        "quantities": lambda w, v: _object(w, v, OutputQuantity),
+        "criteria": _criterion_from,
+        "validated_range": lambda w, v: _object(w, v, RangeAxis),
+        "references": lambda w, v: _object(w, v, Reference),
+        "comparisons": _comparison_from,
+        "convergence": _entry_from,
     }
+    kwargs = {
+        key: _each(key, value, builders[key]) if key in builders else value
+        for key, value in d.items()
+    }
+    kwargs["solver"] = _object("solver", d["solver"], SolverInfo, ("gsim_version",))
     if "assumptions" in d:
         kwargs["assumptions"] = _list("assumptions", d["assumptions"])
-    if "not_validated" in d:
-        kwargs["not_validated"] = d["not_validated"]
-    if "convergence" in d:
-        kwargs["convergence"] = _each("convergence", d["convergence"], _entry_from)
     return _build("", ValidationRecord, **kwargs)
 
 
@@ -1752,7 +1670,7 @@ def _refuse_constant(token: str) -> NoReturn:
 def read_validation_record(path: str | os.PathLike[str]) -> ValidationRecord:
     """Read a validation record written by :func:`write_validation_record`.
 
-    The file layout is described in :func:`write_validation_record`.
+    The layout and the checks are described in :func:`write_validation_record`.
 
     Args:
         path: The record file.
