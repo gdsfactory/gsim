@@ -1,4 +1,52 @@
-"""Validation record support: a content digest identifying a reference curve."""
+"""Validation record support: a content digest identifying a reference curve.
+
+Examples:
+    Build a small record from synthetic data, write it, read it back and
+    list the outcome of each criterion:
+
+    >>> import tempfile
+    >>> from pathlib import Path
+    >>> from gsim.common.convergence import convergence_study
+    >>> from gsim.common.fsv import fsv_comparison
+    >>> x = np.linspace(1.5, 1.6, 64)
+    >>> cmp = fsv_comparison(2 * np.ones(64), np.ones(64), x1=x, x2=x)
+    >>> h = np.array([1.0, 0.5, 0.25, 0.125])
+    >>> study = convergence_study(h, 1 + 0.2 * h**2, tol=0.1)
+    >>> record = ValidationRecord(
+    ...     name="constant curves",
+    ...     intended_use="Exercise the record on synthetic data.",
+    ...     quantities=[OutputQuantity(name="t", unit="1")],
+    ...     criteria=[
+    ...         FSVCriterion(quantity="t", measure="gdm", statistic="grade", limit=4),
+    ...         ConvergenceCriterion(quantity="t", condition="converged"),
+    ...         ConvergenceCriterion(
+    ...             quantity="t", condition="uncertainty", bound=0.01, change="absolute"
+    ...         ),
+    ...     ],
+    ...     validated_range=[
+    ...         RangeAxis(name="wavelength", unit="um", low=1.5, high=1.6)
+    ...     ],
+    ...     references=[
+    ...         Reference(label="exact", kind="analytic", source="closed form")
+    ...     ],
+    ...     comparisons=[
+    ...         Comparison(quantity="t", reference="exact", axis="wavelength", fsv=cmp)
+    ...     ],
+    ...     convergence=[
+    ...         ConvergenceEntry(quantity="t", parameter="resolution", study=study)
+    ...     ],
+    ...     solver=SolverInfo(name="synthetic"),
+    ... )
+    >>> with tempfile.TemporaryDirectory() as folder:
+    ...     path = write_validation_record(Path(folder) / "record", record)
+    ...     r = read_validation_record(path)
+    >>> r == record
+    True
+    >>> [o.status for o in r.outcomes]
+    ['met', 'met', 'not_met']
+    >>> reference_digest([1.0, -0.0, 2.5])
+    'ca5a3a978905d40788658b3d105cc7cfadfe28f648e8dff96733d30079b90675'
+"""
 
 # Every construction check raises ValueError, also for a wrong type.
 # ruff: noqa: TRY004
@@ -6,13 +54,16 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
+import os
 import re
 import struct
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
+from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, Literal, NoReturn
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -21,7 +72,11 @@ from gsim.common.convergence import ConvergenceStudy
 from gsim.common.fsv import (
     CONFIDENCE_CATEGORIES,
     FSVComparison,
+    FSVMeasure,
     _check_array,
+    _check_threshold,
+    _measure,
+    _read_only,
 )
 
 __all__ = [
@@ -39,10 +94,9 @@ __all__ = [
     "Reference",
     "SolverInfo",
     "ValidationRecord",
-    # Defined with the record file functions.
-    "read_validation_record",  # noqa: F822
+    "read_validation_record",
     "reference_digest",
-    "write_validation_record",  # noqa: F822
+    "write_validation_record",
 ]
 
 #: Value of the ``format`` key in a saved validation record.
@@ -849,6 +903,82 @@ class ValidationRecord:
             details=tuple(details),
         )
 
+    def to_dict(self) -> dict[str, Any]:
+        """Return the JSON-ready document of the record, header first.
+
+        The document holds the constructor fields only (see
+        :func:`write_validation_record` for the layout): nested lists, Python
+        scalars, and ``None`` for NaN in ``pointwise_step_change``. It shares
+        no memory with the record.
+
+        Returns:
+            The document that :func:`write_validation_record` serialises.
+
+        Raises:
+            ValueError: If an embedded array holds a non-finite value (other
+                than NaN in ``pointwise_step_change``).
+        """
+        return {
+            "format": VALIDATION_RECORD_FORMAT,
+            "version": VALIDATION_RECORD_VERSION,
+            "name": self.name,
+            "intended_use": self.intended_use,
+            "assumptions": list(self.assumptions),
+            "quantities": [_flat_dict(q) for q in self.quantities],
+            "criteria": [_criterion_dict(c) for c in self.criteria],
+            "validated_range": [_axis_dict(a) for a in self.validated_range],
+            "not_validated": self.not_validated,
+            "references": [_flat_dict(r) for r in self.references],
+            "comparisons": [
+                {
+                    "quantity": c.quantity,
+                    "reference": c.reference,
+                    "axis": c.axis,
+                    "fsv": _fsv_dict(f"comparisons[{i}].fsv", c.fsv),
+                }
+                for i, c in enumerate(self.comparisons)
+            ],
+            "convergence": [
+                {
+                    "quantity": e.quantity,
+                    "parameter": e.parameter,
+                    "parameter_unit": e.parameter_unit,
+                    "study": _study_dict(f"convergence[{i}].study", e.study),
+                }
+                for i, e in enumerate(self.convergence)
+            ],
+            "solver": {
+                "name": self.solver.name,
+                "version": self.solver.version,
+                "gsim_version": self.solver.gsim_version,
+                "input_digest": self.solver.input_digest,
+                "settings": dict(self.solver.settings),
+            },
+        }
+
+    @classmethod
+    def from_dict(cls, document: Mapping[str, Any]) -> ValidationRecord:
+        """Rebuild a record from the document of :meth:`to_dict`.
+
+        Every object is rebuilt through its constructor, so the construction
+        checks run again, and the stored derived fields are checked against a
+        recomputation (see :func:`write_validation_record`). This is what
+        :func:`read_validation_record` calls after parsing the file.
+
+        Args:
+            document: The parsed JSON document, header included.
+
+        Returns:
+            The record. Nothing is returned for a document that fails a check.
+
+        Raises:
+            ValueError: If the header, a key, a type, a derived field or a
+                construction check fails. The message starts with the JSON
+                path of the offending item, for example
+                ``comparisons[0].fsv.gdm.grade``.
+        """
+        return _record_from_document(document)
+
     @property
     def outcomes(self) -> tuple[CriterionOutcome, ...]:
         """One outcome per criterion, in ``criteria`` order, recomputed on access."""
@@ -888,3 +1018,675 @@ class ValidationRecord:
                 "numerical uncertainty not characterised: no convergence study"
             )
         return tuple(notes)
+
+
+# --- record file ----------------------------------------------------------------------
+
+_KINDS = ("fsv", "convergence", "asserted")
+_TOP_REQUIRED = (
+    "name",
+    "intended_use",
+    "quantities",
+    "criteria",
+    "validated_range",
+    "references",
+    "comparisons",
+    "solver",
+)
+_TOP_OPTIONAL = ("assumptions", "not_validated", "convergence")
+# The six histogram fractions sum to 1 within a few rounding errors of 1.1e-16 each;
+# 1e-12 refuses a hand edit without refusing a rounded sum. The exact match with
+# the recomputed histogram is checked as well.
+_HISTOGRAM_SUM_TOL = 1e-12
+
+
+def _join(where: str, key: object) -> str:
+    """JSON path of ``key`` inside the object at ``where``."""
+    return f"{where}.{key}" if where else str(key)
+
+
+def _fail(where: str, message: str) -> NoReturn:
+    """Raise ``ValueError`` whose message starts with the JSON path."""
+    raise ValueError(f"{where}: {message}" if where else message)
+
+
+def _finite(where: str, value: object) -> float:
+    """Return ``value`` as a finite float or raise naming ``where``."""
+    if not _is_real(value) or not math.isfinite(float(value)):  # ty: ignore[invalid-argument-type]
+        _fail(where, f"must be a finite number, got {value!r}")
+    return float(value)  # ty: ignore[invalid-argument-type]
+
+
+def _flat_dict(obj: object) -> dict[str, Any]:
+    """Constructor fields of a flat dataclass, in declared order."""
+    return {f.name: getattr(obj, f.name) for f in fields(obj)}  # ty: ignore[invalid-argument-type]
+
+
+def _axis_dict(axis: RangeAxis) -> dict[str, Any]:
+    """Document of a range axis."""
+    doc = _flat_dict(axis)
+    if axis.points is not None:
+        doc["points"] = list(axis.points)
+    return doc
+
+
+def _criterion_dict(crit: AcceptanceCriterion) -> dict[str, Any]:
+    """Document of a criterion: ``kind`` first, then its fields."""
+    if isinstance(crit, FSVCriterion):
+        kind = "fsv"
+    elif isinstance(crit, ConvergenceCriterion):
+        kind = "convergence"
+    else:
+        kind = "asserted"
+    return {"kind": kind, **_flat_dict(crit)}
+
+
+def _finite_list(where: str, a: np.ndarray) -> list:
+    """Nested list of a finite array; raise naming ``where`` otherwise."""
+    a = np.asarray(a, dtype=float)
+    if not np.isfinite(a).all():
+        first = np.unravel_index(int(np.argmax(~np.isfinite(a))), a.shape)
+        _fail(where, f"holds a non-finite value at index {list(first)}")
+    return a.tolist()
+
+
+def _measure_dict(where: str, m: FSVMeasure) -> dict[str, Any]:
+    """Document of one FSV measure."""
+    return {
+        "mean": _finite(f"{where}.mean", m.mean),
+        "grade": int(m.grade),
+        "spread": int(m.spread),
+        "histogram": _finite_list(f"{where}.histogram", m.histogram),
+        "pointwise": _finite_list(f"{where}.pointwise", m.pointwise),
+    }
+
+
+def _fsv_dict(where: str, c: FSVComparison) -> dict[str, Any]:
+    """Document of an FSV comparison."""
+    return {
+        "threshold": _finite(f"{where}.threshold", c.threshold),
+        "breakpoint": int(c.breakpoint),
+        "gdm": _measure_dict(f"{where}.gdm", c.gdm),
+        "adm": _measure_dict(f"{where}.adm", c.adm),
+        "fdm": _measure_dict(f"{where}.fdm", c.fdm),
+        "x": _finite_list(f"{where}.x", c.x),
+    }
+
+
+def _study_dict(where: str, s: ConvergenceStudy) -> dict[str, Any]:
+    """Document of a convergence study; NaN becomes ``None`` in the pointwise array."""
+    pointwise = np.asarray(s.pointwise_step_change, dtype=float)
+    if np.isinf(pointwise).any():
+        _fail(f"{where}.pointwise_step_change", "holds an infinite value")
+    nullable = pointwise.astype(object)
+    nullable[np.isnan(pointwise)] = None
+    return {
+        "tol": _finite(f"{where}.tol", s.tol),
+        "change": s.change,
+        "converged_level": None
+        if s.converged_level is None
+        else int(s.converged_level),
+        "refinement": _finite_list(f"{where}.refinement", s.refinement),
+        "step_change": _finite_list(f"{where}.step_change", s.step_change),
+        "change_from_finest": _finite_list(
+            f"{where}.change_from_finest", s.change_from_finest
+        ),
+        "pointwise_step_change": nullable.tolist(),
+    }
+
+
+def _take(
+    doc: object, where: str, required: Sequence[str], optional: Sequence[str] = ()
+) -> Mapping[str, Any]:
+    """Check ``doc`` is an object with no unknown key and every required key."""
+    if not isinstance(doc, Mapping):
+        _fail(where or "document", f"must be a JSON object, got {type(doc).__name__}")
+    known = (*required, *optional)
+    for key in doc:
+        if key not in known:
+            _fail(
+                _join(where, key),
+                f"unknown key; the keys here are {', '.join(map(repr, known))}",
+            )
+    for key in required:
+        if key not in doc:
+            _fail(_join(where, key), "required key is missing")
+    return doc
+
+
+def _list(where: str, value: object) -> list:
+    """Check ``value`` is a JSON array."""
+    if not isinstance(value, (list, tuple)):
+        _fail(where, f"must be a list, got {type(value).__name__}")
+    return list(value)  # ty: ignore[invalid-argument-type]
+
+
+def _each(where: str, value: object, build: Any) -> list:
+    """Build one object per item of a JSON array."""
+    return [build(f"{where}[{i}]", item) for i, item in enumerate(_list(where, value))]
+
+
+def _build(where: str, factory: Any, **kwargs: Any) -> Any:
+    """Call a constructor; its errors gain the JSON path."""
+    try:
+        return factory(**kwargs)
+    except (ValueError, TypeError) as exc:
+        message = f"{where}: {exc}" if where else str(exc)
+        raise ValueError(message) from exc
+
+
+def _object(
+    where: str,
+    doc: object,
+    factory: Any,
+    required: Sequence[str],
+    optional: Sequence[str] = (),
+) -> Any:
+    """Check the keys of ``doc`` and build ``factory(**doc)``."""
+    d = _take(doc, where, required, optional)
+    return _build(where, factory, **d)
+
+
+def _int(where: str, value: object) -> int:
+    """Check ``value`` is a JSON integer (not a bool)."""
+    if not isinstance(value, int) or isinstance(value, bool):
+        _fail(where, f"must be an integer, got {value!r}")
+    return value
+
+
+def _array(where: str, value: object, *, allow_null: bool = False) -> np.ndarray:
+    """Convert nested JSON lists of numbers to a float array.
+
+    ``null`` becomes NaN when ``allow_null`` is set and is refused otherwise;
+    non-finite numbers, booleans, strings and ragged lists are refused.
+    """
+    if not isinstance(value, (list, tuple)):
+        _fail(where, f"must be a list of numbers, got {type(value).__name__}")
+    try:
+        raw = np.array(value, dtype=object)
+    except ValueError as exc:
+        raise ValueError(f"{where}: must be a rectangular list of numbers") from exc
+    out = np.empty(raw.shape, dtype=float)
+    for idx, item in np.ndenumerate(raw):
+        at = where + "".join(f"[{i}]" for i in idx)
+        if item is None and allow_null:
+            out[idx] = np.nan
+            continue
+        if item is None or isinstance(item, bool) or not isinstance(item, (int, float)):
+            _fail(at, f"must be a finite number, got {item!r}")
+        try:
+            number = float(item)
+        except OverflowError:
+            number = math.inf
+        if not math.isfinite(number):
+            _fail(at, f"must be a finite number, got {item!r}")
+        out[idx] = number
+    return out
+
+
+def _vector(where: str, value: object, *, length: int | None = None) -> np.ndarray:
+    """Finite 1-D float array, of ``length`` if given."""
+    a = _array(where, value)
+    if a.ndim != 1 or (length is not None and len(a) != length):
+        want = "a 1-D list" if length is None else f"a 1-D list of {length} numbers"
+        _fail(where, f"must be {want}, got shape {a.shape}")
+    return a
+
+
+def _fsv_measure_from(
+    where: str, doc: object, x: np.ndarray, x_where: str, threshold: float
+) -> FSVMeasure:
+    """Rebuild one FSV measure and check its summaries against ``pointwise``."""
+    d = _take(doc, where, ("mean", "grade", "spread", "histogram", "pointwise"))
+    pointwise = _vector(_join(where, "pointwise"), d["pointwise"])
+    if len(pointwise) != len(x):
+        _fail(
+            x_where,
+            f"has {len(x)} samples but {_join(where, 'pointwise')} has "
+            f"{len(pointwise)}",
+        )
+    if (pointwise < 0.0).any():
+        _fail(_join(where, "pointwise"), "must be non-negative")
+    mean = _finite(_join(where, "mean"), d["mean"])
+    ints: dict[str, int] = {}
+    for key in ("grade", "spread"):
+        value = _int(_join(where, key), d[key])
+        if not 1 <= value <= 6:
+            _fail(_join(where, key), f"must be an integer from 1 to 6, got {value}")
+        ints[key] = value
+    histogram = _array(_join(where, "histogram"), d["histogram"])
+    if histogram.shape != (6,):
+        _fail(
+            _join(where, "histogram"),
+            f"must hold 6 fractions, one per category, got shape {histogram.shape}",
+        )
+    if abs(float(histogram.sum()) - 1.0) > _HISTOGRAM_SUM_TOL:
+        _fail(
+            _join(where, "histogram"),
+            f"fractions must sum to 1, got a sum of {float(histogram.sum())!r}",
+        )
+    expected = _measure(pointwise.copy(), threshold)
+    mismatches = [
+        ("mean", mean == expected.mean, expected.mean),
+        ("histogram", np.array_equal(histogram, expected.histogram), None),
+        ("grade", ints["grade"] == expected.grade, expected.grade),
+        ("spread", ints["spread"] == expected.spread, expected.spread),
+    ]
+    for key, same, value in mismatches:
+        if not same:
+            shown = "" if value is None else f" ({value!r})"
+            _fail(
+                _join(where, key),
+                f"differs from the value recomputed from pointwise{shown}; "
+                "the file was edited or is corrupt",
+            )
+    return FSVMeasure(
+        pointwise=_read_only(pointwise),
+        mean=mean,
+        histogram=_read_only(histogram),
+        grade=ints["grade"],
+        spread=ints["spread"],
+    )
+
+
+def _fsv_from(where: str, doc: object) -> FSVComparison:
+    """Rebuild an FSV comparison."""
+    d = _take(doc, where, ("threshold", "breakpoint", "gdm", "adm", "fdm", "x"))
+    x_where = _join(where, "x")
+    x = _vector(x_where, d["x"])
+    if len(x) == 0 or not np.all(np.diff(x) > 0.0):
+        _fail(x_where, "must be a non-empty, strictly ascending list")
+    t_where = _join(where, "threshold")
+    try:
+        threshold = _check_threshold(d["threshold"])
+    except ValueError as exc:
+        raise ValueError(f"{t_where}: {exc}") from exc
+    b_where = _join(where, "breakpoint")
+    breakpoint_ = _int(b_where, d["breakpoint"])
+    if not 0 <= breakpoint_ < len(x):
+        _fail(b_where, f"must be a bin of the {len(x)}-point grid, got {breakpoint_}")
+    measures = {
+        name: _fsv_measure_from(_join(where, name), d[name], x, x_where, threshold)
+        for name in ("gdm", "adm", "fdm")
+    }
+    return FSVComparison(
+        x=_read_only(x),
+        adm=measures["adm"],
+        fdm=measures["fdm"],
+        gdm=measures["gdm"],
+        breakpoint=breakpoint_,
+        threshold=threshold,
+    )
+
+
+def _study_from(where: str, doc: object) -> ConvergenceStudy:
+    """Rebuild a convergence study and check its derived fields."""
+    d = _take(
+        doc,
+        where,
+        (
+            "tol",
+            "change",
+            "converged_level",
+            "refinement",
+            "step_change",
+            "change_from_finest",
+            "pointwise_step_change",
+        ),
+    )
+    tol = _finite(_join(where, "tol"), d["tol"])
+    if not tol > 0.0:
+        _fail(_join(where, "tol"), f"must be positive, got {tol!r}")
+    change = d["change"]
+    if change not in ("absolute", "relative"):
+        _fail(
+            _join(where, "change"),
+            f"must be 'absolute' or 'relative', got {change!r}",
+        )
+    refinement = _vector(_join(where, "refinement"), d["refinement"])
+    n = len(refinement)
+    steps = np.diff(refinement)
+    if n < 3 or not (np.all(steps > 0) or np.all(steps < 0)):
+        _fail(
+            _join(where, "refinement"),
+            "must hold at least 3 strictly monotonic levels",
+        )
+    step_change = _vector(_join(where, "step_change"), d["step_change"], length=n - 1)
+    from_finest_where = _join(where, "change_from_finest")
+    from_finest = _vector(from_finest_where, d["change_from_finest"], length=n)
+    if from_finest[-1] != 0.0:
+        _fail(
+            from_finest_where,
+            f"last entry (the finest level against itself) must be 0, got "
+            f"{from_finest[-1]!r}",
+        )
+    p_where = _join(where, "pointwise_step_change")
+    pointwise = _array(p_where, d["pointwise_step_change"], allow_null=True)
+    if pointwise.ndim < 1 or pointwise.shape[0] != n - 1 or pointwise[0].size == 0:
+        _fail(
+            p_where,
+            f"must have shape (n-1, ...) with n-1 = {n - 1} and at least one "
+            f"sample, got {pointwise.shape}",
+        )
+    flat = pointwise.reshape(n - 1, -1)
+    if np.isnan(flat).all(axis=1).any():
+        _fail(p_where, "has a step with no valid sample")
+    expected = np.nanmax(flat, axis=1)
+    if not np.array_equal(step_change, expected):
+        bad = int(np.argmax(step_change != expected))
+        _fail(
+            _join(where, f"step_change[{bad}]"),
+            f"{step_change[bad]!r} differs from the value recomputed from "
+            f"pointwise_step_change ({expected[bad]!r}); the file was edited or "
+            "is corrupt",
+        )
+    level_where = _join(where, "converged_level")
+    stored = d["converged_level"]
+    if stored is not None:
+        stored = _int(level_where, stored)
+        if not 0 <= stored <= n - 2:
+            _fail(
+                level_where, f"must be None or a level from 0 to {n - 2}, got {stored}"
+            )
+    level = None
+    for i in range(n - 2, -1, -1):
+        if from_finest[i] <= tol:
+            level = i
+        else:
+            break
+    if stored != level:
+        _fail(
+            level_where,
+            f"{stored!r} differs from the level recomputed from "
+            f"change_from_finest and tol ({level!r}); the file was edited or "
+            "is corrupt",
+        )
+    return ConvergenceStudy(
+        refinement=_read_only(refinement),
+        tol=tol,
+        change=change,
+        step_change=_read_only(step_change),
+        change_from_finest=_read_only(from_finest),
+        pointwise_step_change=_read_only(pointwise),
+        converged_level=level,
+    )
+
+
+def _criterion_from(where: str, doc: object) -> AcceptanceCriterion:
+    """Rebuild a criterion from its tagged object."""
+    if not isinstance(doc, Mapping):
+        _fail(where, f"must be a JSON object, got {type(doc).__name__}")
+    kind_where = _join(where, "kind")
+    if "kind" not in doc:
+        _fail(kind_where, "required key is missing")
+    kind = doc["kind"]
+    if kind not in _KINDS:
+        _fail(kind_where, f"unknown kind {kind!r}; known kinds: {', '.join(_KINDS)}")
+    body = {k: v for k, v in doc.items() if k != "kind"}
+    if kind == "fsv":
+        c = _take(
+            doc,
+            where,
+            ("kind", "quantity", "measure", "statistic", "limit"),
+            ("reference", "statement"),
+        )
+        limit_where = _join(where, "limit")
+        limit = c["limit"]
+        if c["statistic"] == "mean_category":
+            if not isinstance(limit, str):
+                _fail(limit_where, f"must be a category label, got {limit!r}")
+        elif not isinstance(limit, int) or isinstance(limit, bool):
+            _fail(limit_where, f"must be an integer from 1 to 6, got {limit!r}")
+        return _build(where, FSVCriterion, **body)
+    if kind == "convergence":
+        _take(
+            doc,
+            where,
+            ("kind", "quantity", "condition"),
+            ("parameter", "bound", "change", "statement"),
+        )
+        return _build(where, ConvergenceCriterion, **body)
+    _take(
+        doc,
+        where,
+        ("kind", "category", "statement"),
+        ("quantity", "met", "evidence"),
+    )
+    return _build(where, AssertedCriterion, **body)
+
+
+def _comparison_from(where: str, doc: object) -> Comparison:
+    """Rebuild a comparison with its FSV result."""
+    d = _take(doc, where, ("quantity", "reference", "fsv"), ("axis",))
+    fsv = _fsv_from(_join(where, "fsv"), d["fsv"])
+    kwargs = {k: v for k, v in d.items() if k != "fsv"}
+    return _build(where, Comparison, fsv=fsv, **kwargs)
+
+
+def _entry_from(where: str, doc: object) -> ConvergenceEntry:
+    """Rebuild a convergence entry with its study."""
+    d = _take(doc, where, ("quantity", "parameter", "study"), ("parameter_unit",))
+    study = _study_from(_join(where, "study"), d["study"])
+    kwargs = {k: v for k, v in d.items() if k != "study"}
+    return _build(where, ConvergenceEntry, study=study, **kwargs)
+
+
+def _record_from_document(document: object) -> ValidationRecord:
+    """Check the header and rebuild the record from a parsed document."""
+    if not isinstance(document, Mapping):
+        _fail("document", f"must be a JSON object, got {type(document).__name__}")
+    found = document.get("format")
+    if found != VALIDATION_RECORD_FORMAT:
+        _fail(
+            "format",
+            f"is {found!r}, not a {VALIDATION_RECORD_FORMAT} document",
+        )
+    if "version" not in document:
+        _fail("version", "required key is missing")
+    version = document["version"]
+    if (
+        not isinstance(version, int)
+        or isinstance(version, bool)
+        or not 1 <= version <= VALIDATION_RECORD_VERSION
+    ):
+        _fail(
+            "version",
+            f"{version!r} is not supported; this reader understands integer "
+            f"versions 1 to {VALIDATION_RECORD_VERSION}",
+        )
+    d = _take(
+        document,
+        "",
+        ("format", "version", *_TOP_REQUIRED),
+        _TOP_OPTIONAL,
+    )
+    kwargs: dict[str, Any] = {
+        "name": d["name"],
+        "intended_use": d["intended_use"],
+        "quantities": _each(
+            "quantities",
+            d["quantities"],
+            lambda w, v: _object(
+                w, v, OutputQuantity, ("name", "unit"), ("definition",)
+            ),
+        ),
+        "criteria": _each("criteria", d["criteria"], _criterion_from),
+        "validated_range": _each(
+            "validated_range",
+            d["validated_range"],
+            lambda w, v: _object(
+                w, v, RangeAxis, ("name", "unit", "low", "high"), ("points",)
+            ),
+        ),
+        "references": _each(
+            "references",
+            d["references"],
+            lambda w, v: _object(
+                w,
+                v,
+                Reference,
+                ("label", "kind", "source"),
+                ("uncertainty", "digest"),
+            ),
+        ),
+        "comparisons": _each("comparisons", d["comparisons"], _comparison_from),
+        "solver": _object(
+            "solver",
+            d["solver"],
+            SolverInfo,
+            ("name", "gsim_version"),
+            ("version", "input_digest", "settings"),
+        ),
+    }
+    if "assumptions" in d:
+        kwargs["assumptions"] = _list("assumptions", d["assumptions"])
+    if "not_validated" in d:
+        kwargs["not_validated"] = d["not_validated"]
+    if "convergence" in d:
+        kwargs["convergence"] = _each("convergence", d["convergence"], _entry_from)
+    return _build("", ValidationRecord, **kwargs)
+
+
+def write_validation_record(
+    path: str | os.PathLike[str], record: ValidationRecord
+) -> Path:
+    """Write a validation record as one JSON file.
+
+    This docstring is the format reference: a consumer needs nothing beyond a
+    JSON parser to read the file.
+
+    **Layout.** One UTF-8 JSON object, indented by 2 spaces, with a trailing
+    newline, written with ``ensure_ascii=False`` (so text such as ``\u03ba``
+    stays readable) and ``allow_nan=False``. There is no timestamp, so the same
+    record always gives the same bytes. The keys come in a fixed order, not
+    sorted:
+
+    - ``format``: the literal ``"gsim-validation-record"``
+      (:data:`VALIDATION_RECORD_FORMAT`);
+    - ``version``: integer layout version, currently ``1``
+      (:data:`VALIDATION_RECORD_VERSION`);
+    - then the fields of :class:`ValidationRecord` in declared order:
+      ``name``, ``intended_use``, ``assumptions``, ``quantities``,
+      ``criteria``, ``validated_range``, ``not_validated``, ``references``,
+      ``comparisons``, ``convergence``, ``solver``.
+
+    Every key of every object is always written, with ``null`` or ``[]`` for
+    an absent optional value. Nested objects list the fields of their type in
+    declared order. Each criterion starts with ``"kind"`` (``"fsv"``,
+    ``"convergence"`` or ``"asserted"``) followed by its fields; an asserted
+    criterion's stated outcome is the key ``"met"`` (``true``, ``false`` or
+    ``null``). An FSV ``limit`` is an integer for ``grade`` and ``spread`` and
+    a category label for ``mean_category``.
+
+    **Embedded results** are written in full, as nested lists of float64
+    numbers that read back exactly:
+
+    - an FSV comparison as ``threshold``, ``breakpoint``, ``gdm``, ``adm``,
+      ``fdm``, ``x``, and each measure as ``mean``, ``grade``, ``spread``,
+      ``histogram``, ``pointwise``;
+    - a convergence study as ``tol``, ``change``, ``converged_level``,
+      ``refinement``, ``step_change``, ``change_from_finest``,
+      ``pointwise_step_change``.
+
+    A NaN is written as ``null`` in ``pointwise_step_change`` only (a sample
+    invalid at one of two levels); any other non-finite value is refused on
+    writing and on reading.
+
+    **Outcomes are not stored.** The file holds constructor fields only:
+    ``outcomes``, ``caveats``, ``notes`` and the properties of the embedded
+    results are recomputed from the evidence whenever they are read, so they
+    cannot disagree with it. On reading, the stored summaries that can be
+    derived must equal a recomputation exactly, or the read fails: ``mean``,
+    ``histogram``, ``grade`` and ``spread`` of each measure from ``pointwise``
+    and ``threshold``; ``step_change`` from ``pointwise_step_change``; and
+    ``converged_level`` from ``change_from_finest`` and ``tol``.
+
+    **Suffix.** ``.json`` is appended when the path does not end in it, so a
+    dotted stem such as ``run.2026-12`` is kept whole.
+
+    **Versions.** The reader accepts integer versions from 1 up to
+    :data:`VALIDATION_RECORD_VERSION`, refuses a missing, newer, non-integer or
+    boolean version, a different ``format`` and any unknown key. Optional keys
+    missing from a hand-written file load as their defaults (an empty tuple,
+    ``None`` or an empty mapping). Any later change of the keys raises the
+    version.
+
+    Args:
+        path: Output file, a ``str`` or path-like; ``.json`` is added when
+            missing.
+        record: The record to write.
+
+    Returns:
+        The written path, with the suffix.
+
+    Raises:
+        TypeError: If ``record`` is not a :class:`ValidationRecord` or ``path``
+            is not a ``str`` or path-like (a swapped call).
+        ValueError: If an embedded array holds a non-finite value that the
+            format does not allow.
+    """
+    if not isinstance(record, ValidationRecord):
+        raise TypeError(
+            "record must be a ValidationRecord, got "
+            f"{type(record).__name__}; the call is "
+            "write_validation_record(path, record)"
+        )
+    if not isinstance(path, (str, os.PathLike)):
+        raise TypeError(
+            f"path must be a str or path-like, got {type(path).__name__}; "
+            "the call is write_validation_record(path, record)"
+        )
+    target = Path(path)
+    if target.suffix.lower() != ".json":
+        # Append rather than with_suffix: a dotted stem like "run.2026-12" must keep it.
+        target = target.with_name(target.name + ".json")
+    text = json.dumps(record.to_dict(), indent=2, ensure_ascii=False, allow_nan=False)
+    target.write_text(text + "\n", encoding="utf-8", newline="\n")
+    return target
+
+
+def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Build an object, refusing a key that occurs twice."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {key!r}")
+        out[key] = value
+    return out
+
+
+def _refuse_constant(token: str) -> NoReturn:
+    """Refuse the non-standard tokens NaN, Infinity and -Infinity."""
+    raise ValueError(
+        f"non-finite token {token}; the format stores NaN only as null in "
+        "pointwise_step_change"
+    )
+
+
+def read_validation_record(path: str | os.PathLike[str]) -> ValidationRecord:
+    """Read a validation record written by :func:`write_validation_record`.
+
+    The file layout is described in :func:`write_validation_record`.
+
+    Args:
+        path: The record file.
+
+    Returns:
+        The record, rebuilt through its constructors, with read-only arrays.
+
+    Raises:
+        ValueError: If the file is not valid UTF-8 JSON, is not a
+            ``gsim-validation-record`` file of a supported version, or fails
+            a check. The message starts with the file path, then the JSON path
+            of the offending item, for example
+            ``comparisons[0].fsv.gdm.grade``. Nothing partial is returned.
+        OSError: If the file cannot be read.
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+        document = json.loads(
+            text, object_pairs_hook=_no_duplicates, parse_constant=_refuse_constant
+        )
+        return ValidationRecord.from_dict(document)
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from exc
