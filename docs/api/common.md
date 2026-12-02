@@ -7,7 +7,7 @@ The links below open the API reference for each object or helper.
 stack names of the two sections below and nothing else. Everything else in
 the package — `modes`, `circuit`, `carriers`, `junction`,
 `transmission_line`, `twmzm`, `staircase`, `interpolate`, `mesh_regions`,
-`convergence`, `fsv` —
+`convergence`, `fsv`, `validation_record` —
 is imported by its submodule path, as
 `from gsim.common.transmission_line import RFLineParams`, so importing
 `gsim.common` never pulls a backend's dependencies in with it.
@@ -211,3 +211,84 @@ References: IEEE Std 1597.1-2008, clause 6, and IEEE Std 1597.2-2010, clause 7 a
 A. Mariscotti, *Electronics* 11, 2532 (2022), [doi:10.3390/electronics11162532](https://doi.org/10.3390/electronics11162532);
 A. Duffy and A. Orlandi, *ACES Journal* 21(2), 164–172 (2006),
 [open copy](https://journals.riverpublishers.com/index.php/ACES/article/view/16497).
+
+## Validation record
+
+Keep what a validation exercise showed, and on what evidence, in one file: the intended use, acceptance criteria
+declared before comparing, the validated range, the reference data's source and digest, the FSV comparisons and
+convergence studies, and the solver and inputs. The record evaluates each criterion as met, not met or not evaluated and
+lists the ones not met as caveats. It gives no overall verdict, so `if record.caveats:` is your gate. The fields follow
+the NASA-STD-7009B requirements for those themes, listed in the `gsim.common.validation_record` reference. The record is
+evidence for a credibility assessment, not the assessment.
+
+```python
+from gsim.common.validation_record import (
+    Comparison,
+    ConvergenceCriterion,
+    ConvergenceEntry,
+    FSVCriterion,
+    OutputQuantity,
+    RangeAxis,
+    Reference,
+    SolverInfo,
+    ValidationRecord,
+    read_validation_record,
+    reference_digest,
+    write_validation_record,
+)
+from gsim.hashing import compute_dir_digest
+
+# cmp, study, t_meep and f_meep come from the two sections above;
+# the solver version and input digest are read as described in the module reference.
+solver_version = "..."  # for example the job's solver_version
+input_digest = compute_dir_digest("path/to/the/input/bundle")
+
+record = ValidationRecord(
+    name="Coupler |S21|, FDTD against Meep",
+    intended_use="Transmission of the coupler across the C band, to choose its length.",
+    quantities=[OutputQuantity(name="s21", unit="1", definition="|S(o2,o1)|")],
+    criteria=[
+        FSVCriterion(quantity="s21", measure="gdm", statistic="grade", limit=2),
+        ConvergenceCriterion(
+            quantity="s21", condition="uncertainty", bound=0.01, change="absolute"
+        ),
+    ],
+    validated_range=[
+        RangeAxis(name="frequency", unit="Hz", low=cmp.x[0], high=cmp.x[-1])
+    ],
+    references=[
+        Reference(
+            label="meep",
+            kind="simulation",
+            source="Meep run, same layout",
+            digest=reference_digest(t_meep, x=f_meep),
+        )
+    ],
+    comparisons=[
+        Comparison(quantity="s21", reference="meep", fsv=cmp, axis="frequency")
+    ],
+    convergence=[
+        ConvergenceEntry(
+            quantity="s21", parameter="cell_size", parameter_unit="nm", study=study
+        )
+    ],
+    solver=SolverInfo(name="FDTD", version=solver_version, input_digest=input_digest),
+)
+write_validation_record("coupler_record.json", record)
+[(o.status, o.statement) for o in read_validation_record("coupler_record.json").caveats]
+```
+
+- [`ValidationRecord`][gsim.common.validation_record.ValidationRecord]
+- [`write_validation_record`][gsim.common.validation_record.write_validation_record]
+- [`read_validation_record`][gsim.common.validation_record.read_validation_record]
+- [`reference_digest`][gsim.common.validation_record.reference_digest]
+- [`CriterionOutcome`][gsim.common.validation_record.CriterionOutcome]
+
+Limits:
+
+- The record stores a digest of the reference data, not the data. It does embed the FSV pointwise measures and working
+  grid, which show where and by how much the curves differ.
+- An asserted criterion is your claim, not a check: the record cannot recompute tolerances or interval overlap, and it
+  labels such outcomes as asserted.
+- gsim fills in only its own version. How to read the solver version and the input digest for each backend is in the
+  module reference.
