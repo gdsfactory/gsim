@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import gmsh
 import numpy as np
 
+from gsim.common.stack.materials import _get_material_entry, _stack_material_names
 from gsim.palace._superconductor import superconductor_boundaries
 from gsim.palace.mesh.floquet import periodic_boundary_config
 from gsim.palace.mesh.gmsh_utils import gmsh_options, mesh_hash
@@ -869,16 +870,10 @@ def generate_palace_config(
         # of the materials in the mesh are written in them, not in the layout's.
         section_axis = cross_section_axis
 
-    # Support material keys with different capitalization conventions
-    # between stack layers and material dictionaries.
-    _materials_by_lower = {
-        str(name).lower(): props for name, props in stack_materials.items()
-    }
+    declared_names = _stack_material_names(stack)
 
     def _lookup_material(name: str) -> dict[str, object]:
-        props = stack_materials.get(name)
-        if not isinstance(props, dict):
-            props = _materials_by_lower.get(str(name).lower())
+        props = _get_material_entry(stack_materials, name, reserved=declared_names)
         if not isinstance(props, dict):
             return {}
         if section_axis is not None:

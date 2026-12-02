@@ -210,6 +210,25 @@ def test_authoritative_stack_drops_air_and_overrides_alias_tokens():
 
 
 @pytest.mark.usefixtures("fake_pdk")
+def test_authoritative_override_leaves_case_distinct_material_intact(monkeypatch):
+    stack = LayerStack(
+        materials={
+            "Polymer": {"permittivity": 3.0},
+            "polymer": {"permittivity": 4.0},
+        },
+        dielectrics=[{"material": "polymer", "zmin": 0.0, "zmax": 0.2}],
+    )
+    monkeypatch.setattr("gsim.palace.stack.build_palace_layer_stack", lambda _: stack)
+    result = _resolve_layer_stack(
+        None,
+        {"pdk_authoritative": True},
+        {"Polymer": MaterialConfig.dielectric(permittivity=7.0)},
+    )
+    assert result.materials["Polymer"]["permittivity"] == 7.0
+    assert result.materials["polymer"]["permittivity"] == 4.0
+
+
+@pytest.mark.usefixtures("fake_pdk")
 def test_authoritative_stack_needs_a_dielectric_or_an_airbox():
     """The refusal reads the airbox argument, not any simulation state."""
     stack_kwargs = {"pdk_authoritative": True, "dielectrics": []}

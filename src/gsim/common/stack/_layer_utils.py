@@ -186,18 +186,6 @@ def classify_layer_type(
             if cond is not None and cond > 0 and "substrate" in name_lower:
                 return "substrate"
 
-        material_lower = material.lower()
-        if material_lower in [
-            "aluminum",
-            "copper",
-            "tungsten",
-            "gold",
-            "al",
-            "cu",
-            "w",
-        ]:
-            return "conductor"
-
     if "poly" in name_lower or "active" in name_lower:
         return "conductor"
 

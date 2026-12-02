@@ -32,7 +32,7 @@ from pydantic import (
 
 from gsim.common.config import MutableModel, NamedModels
 from gsim.common.cross_section import parse_plane_spec
-from gsim.common.stack.materials import MaterialProperties
+from gsim.common.stack.materials import MaterialProperties, _material_key
 from gsim.common.validation import AscendingInterval
 
 __all__ = [
@@ -294,7 +294,7 @@ class Materials(MutableModel):
 
     An override changes every layer made of that material: to give one
     layer its own values, give it its own material name in the stack.
-    Names match the stack's case-insensitively.
+    Use the stack's exact material name or a declared alias.
 
     Attributes:
         overrides: Material name to :class:`MaterialOverride` (or a
@@ -309,48 +309,34 @@ class Materials(MutableModel):
         """Allow ``None`` for no overrides."""
         return {} if value is None else value
 
-    @field_validator("overrides")
-    @classmethod
-    def validate_names(
-        cls, value: dict[str, MaterialOverride]
-    ) -> dict[str, MaterialOverride]:
-        """Refuse two names that differ only by case."""
-        folded = [name.strip().lower() for name in value]
-        clashes = sorted({n for n in folded if folded.count(n) > 1})
-        if clashes:
-            raise ValueError(
-                f"material overrides {clashes} are given under several spellings"
-            )
-        return value
-
-    def _key(self, name: str) -> str:
-        """The stored spelling of ``name``, or ``name`` itself."""
-        folded = name.strip().lower()
-        return next((k for k in self.overrides if k.strip().lower() == folded), name)
-
     def __getitem__(self, name: str) -> MaterialOverride:
-        """Return the override of one material, matched case-insensitively."""
-        return self.overrides[self._key(name)]
+        """Return the override of one material."""
+        key = _material_key(name, self.overrides)
+        if key is None:
+            raise KeyError(name)
+        return self.overrides[key]
 
     def __setitem__(
         self, name: str, value: MaterialOverride | Mapping[str, Any]
     ) -> None:
-        """Validate and store (or replace) the override of one material."""
+        """Validate and store the override under its exact name."""
         updated = dict(self.overrides)
-        updated.pop(self._key(name), None)
         updated[name] = MaterialOverride.model_validate(value)
         self(overrides=updated)
 
     def __delitem__(self, name: str) -> None:
         """Drop the override of one material."""
         updated = dict(self.overrides)
-        del updated[self._key(name)]
+        key = _material_key(name, updated)
+        if key is None:
+            raise KeyError(name)
+        del updated[key]
         self(overrides=updated)
 
     def get(self, name: str) -> MaterialOverride | None:
         """The override of one material, or None."""
-        key = self._key(name)
-        return self.overrides.get(key)
+        key = _material_key(name, self.overrides)
+        return self.overrides[key] if key is not None else None
 
     def as_records(self) -> dict[str, dict[str, float]]:
         """Every override, as ``thermal_properties`` takes them."""

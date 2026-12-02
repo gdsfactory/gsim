@@ -128,21 +128,20 @@ def merge_overlay(
     Returns:
         Merged materials dict (new dict, does not mutate inputs).
     """
-    from gsim.common.stack.materials import MATERIALS_DB
+    from gsim.common.stack.materials import MATERIAL_ALIASES, MATERIALS_DB
 
     if base is None:
         base = dict(MATERIALS_DB)
 
     merged = dict(base)
-    merged_lower = {k.lower(): k for k in merged}
     for name, props in overlay.items():
-        name_lower = name.lower()
-        if name_lower in merged_lower:
-            existing_key = merged_lower[name_lower]
-            merged[existing_key] = _merge_material(merged[existing_key], props)
+        target = MATERIAL_ALIASES.get(name, name)
+        if name not in base and target in base and target not in overlay:
+            name = target
+        if name in merged:
+            merged[name] = _merge_material(merged[name], props)
         else:
             merged[name] = props
-            merged_lower[name_lower] = name
 
     return merged
 

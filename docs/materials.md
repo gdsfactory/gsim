@@ -114,6 +114,20 @@ order can carve an unranked cutout from an overlapping solid.
 Slab mode treats each entry as a uniform band; component cross-section mode
 applies the layout masks.
 
+### Migrating legacy solver overrides
+
+Use the exact spelling from your layer stack when setting a material override in
+Palace, Meep, Femwell, or thermal. Explicit aliases remain available. Starting
+with the first feature release after 0.11.0, lookup that matches a single name by case
+or surrounding whitespace emits a deprecation warning. Update saved overrides
+and stack files to use matching keys or declare an alias before the legacy
+lookup is removed in a future feature release.
+
+Thermal override assignment now stores the supplied key. If you previously
+updated a thermal override by changing the capitalization, use the stored key
+when updating it. For example, assign to `sim.materials["TiN"]` again to update
+that override. `TiN` and `tin` can each have an override with their own values.
+
 ## Analytic PDK cards
 
 Project cards can use `pdk_schema.AnalyticDispersion` with scalar `n` or `n_squared` output, including AN800's modified

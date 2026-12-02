@@ -214,7 +214,7 @@ def _resolve_pdk_authoritative_stack(
             is configured.
     """
     from gsim.common.pdk import resolve_layer_stack
-    from gsim.common.stack.materials import MATERIAL_ALIASES
+    from gsim.common.stack.materials import MATERIAL_ALIASES, _material_key
     from gsim.palace.stack import build_palace_layer_stack
 
     resolved = resolve_layer_stack(
@@ -225,19 +225,32 @@ def _resolve_pdk_authoritative_stack(
     )
     canonical = build_palace_layer_stack(resolved)
 
-    # Apply material overrides to both canonical names and PDK tokens
-    # that resolve to them. Layers retain their original material token.
+    # Keep authored keys distinct while honoring explicit aliases in the stack.
+    stack_names = set(canonical.materials)
     for name, props in materials.items():
-        target = MATERIAL_ALIASES.get(name.lower(), name.lower())
-        for token in canonical.materials:
-            if MATERIAL_ALIASES.get(token.lower(), token.lower()) == target:
-                canonical.materials[token] = props.to_dict()
+        target = MATERIAL_ALIASES.get(name, name)
+        matches = [
+            token
+            for token in stack_names
+            if token == name
+            or (
+                token not in materials
+                and MATERIAL_ALIASES.get(token, token) == target
+                and (name not in stack_names or token.lower() != name.lower())
+            )
+        ]
+        if not matches and name not in stack_names:
+            fallback = _material_key(name, stack_names, reserved=materials)
+            if fallback is not None:
+                matches.append(fallback)
+        for token in matches:
+            canonical.materials[token] = props.to_dict()
         canonical.materials[name] = props.to_dict()
 
     # Keep stack free of synthetic air regions; Palace airboxes are
     # generated explicitly from set_airbox().
     canonical.dielectrics = [
-        d for d in canonical.dielectrics if str(d.get("material", "")).lower() != "air"
+        d for d in canonical.dielectrics if d.get("material") not in {"Air", "air"}
     ]
 
     if not canonical.dielectrics and not airbox_config:
@@ -324,7 +337,7 @@ def _resolve_layer_stack(
     # Keep stack free of synthetic air regions; Palace airboxes are
     # generated explicitly from set_airbox().
     built.dielectrics = [
-        d for d in built.dielectrics if str(d.get("material", "")).lower() != "air"
+        d for d in built.dielectrics if d.get("material") not in {"Air", "air"}
     ]
 
     return built

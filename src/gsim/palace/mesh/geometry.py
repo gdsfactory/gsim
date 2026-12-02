@@ -1026,10 +1026,17 @@ def _is_covered_by_dielectric_box(layer, stack: LayerStack) -> bool:
     """
     from gsim.common.stack.materials import MATERIAL_ALIASES
 
-    layer_mat = MATERIAL_ALIASES.get(layer.material.lower(), layer.material.lower())
+    layer_mat = MATERIAL_ALIASES.get(layer.material, layer.material)
     for d in stack.dielectrics:
         d_mat_name = d.get("material", "")
-        d_mat = MATERIAL_ALIASES.get(d_mat_name.lower(), d_mat_name.lower())
+        if (
+            d_mat_name != layer.material
+            and d_mat_name.lower() == layer.material.lower()
+            and layer.material in stack.materials
+            and d_mat_name in stack.materials
+        ):
+            continue
+        d_mat = MATERIAL_ALIASES.get(d_mat_name, d_mat_name)
         if (
             d_mat == layer_mat
             and d["zmin"] <= layer.zmin + 1e-6
