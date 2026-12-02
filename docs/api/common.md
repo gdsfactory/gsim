@@ -6,7 +6,8 @@ The links below open the API reference for each object or helper.
 `gsim.common` itself is a narrow façade: it re-exports the geometry and
 stack names of the two sections below and nothing else. Everything else in
 the package — `modes`, `circuit`, `carriers`, `junction`,
-`transmission_line`, `twmzm`, `staircase`, `interpolate`, `mesh_regions` —
+`transmission_line`, `twmzm`, `staircase`, `interpolate`, `mesh_regions`,
+`convergence`, `fsv` —
 is imported by its submodule path, as
 `from gsim.common.transmission_line import RFLineParams`, so importing
 `gsim.common` never pulls a backend's dependencies in with it.
@@ -125,3 +126,88 @@ conductivity.
 - [`ElectrodeSpec`][gsim.common.staircase.ElectrodeSpec]
 - [`surroundings_from_section`][gsim.common.staircase.surroundings_from_section]
 - [`staircase_profile`][gsim.common.staircase.staircase_profile]
+
+## Convergence study
+
+Check that an output quantity has stopped changing as you refine one numerical knob (cell size, resolution, mesh,
+simulation duration). Run three or more refinement levels, coarsest first, declare a tolerance before looking at the
+results, and pass the stacked outputs to `convergence_study`. It analyses finished runs and never starts a solver. The
+numerical uncertainty it reports is the measured change between the converged and the finest level, not an extrapolated
+error.
+
+```python
+import numpy as np
+from gsim.common.convergence import convergence_study
+
+cell_size_nm = [60.0, 40.0, 27.0]  # coarsest first; one finished FDTD result each
+s21 = np.stack([r.s_parameters["S(o2,o1)"].values for r in results])
+valid = np.stack([r.s_parameters["S(o2,o1)"].valid for r in results])
+
+study = convergence_study(cell_size_nm, np.abs(s21), tol=0.01, valid=valid)
+study.converged, study.converged_level, study.uncertainty
+```
+
+- [`convergence_study`][gsim.common.convergence.convergence_study]
+- [`ConvergenceStudy`][gsim.common.convergence.ConvergenceStudy]
+
+Limits:
+
+- Every level must be sampled at the same frequencies; the helper does not interpolate. Compare the grids before
+  stacking.
+- Refine one knob at a time. FDTD `pml_cells` counts cells, so a smaller `cell_size_nm` at fixed `pml_cells` also thins
+  the absorber; scale `pml_cells` to keep its thickness.
+- A Palace adaptive sweep (default `adaptive_tol=0.02`) interpolates between solved frequencies; set `adaptive_tol=0`
+  for a mesh study. For Palace AMR passes, [`refinement_convergence`][gsim.palace.refinement_convergence] tabulates the
+  error norm per pass.
+
+## Feature Selective Validation (FSV)
+
+Score how well the shapes of two curves over the same axis agree, for example one coupler's transmission from two
+solvers. `fsv_comparison` returns the amplitude, feature and global difference measures (ADM, FDM, GDM), each with its
+mean, confidence category, Grade and Spread; lower is better. FSV is a graded comparison, not a pass/fail test, and the
+order of the two curves does not matter.
+
+```python
+import numpy as np
+from gsim.common.fsv import fsv_comparison
+
+f_fdtd = fdtd_result.frequency_hz  # uniform in wavelength, so not in frequency
+f = np.linspace(f_fdtd.min(), f_fdtd.max(), f_fdtd.size)
+s21_fdtd = np.abs(fdtd_result.s_parameters["S(o2,o1)"].values)
+t_fdtd = np.interp(f, f_fdtd[::-1], s21_fdtd[::-1])
+
+c = 299792458.0  # m/s, exact
+# The Meep grid is uniform in frequency.
+f_meep = c / (np.asarray(meep_result.wavelengths) * 1e-6)
+t_meep = np.abs(np.asarray(meep_result.s_params["S21"]))
+
+cmp = fsv_comparison(t_fdtd, t_meep, x1=f, x2=f_meep)
+cmp.gdm.mean, cmp.gdm.mean_category, cmp.gdm.grade, cmp.gdm.spread
+```
+
+gsim implements FSV as IEEE Std 1597.1-2008 clause 6 specifies, with IEEE Std 1597.2-2010 clause 7 for the steps
+1597.1 leaves open; the choices neither standard fixes are listed in the `gsim.common.fsv` reference. Grade and Spread
+count categories until the cumulative fraction exceeds the threshold (0 < threshold < 1). `visual_scale(x)` maps a
+value onto the 1 to 6 visual scale of 1597.1 Table 4, and `FSVMeasure.visual_scale` gives it for a measure's mean. On the
+worked example of 1597.2 Annex H, gsim reproduces the published forty-percent points and breakpoint exactly and the
+published ADM (0.63 against 0.62) and GDM (0.83 against 0.80); the FDM is 0.43 against the published 0.39, a gap that
+none of the readings of the open steps we tried closes. gsim has not been checked against IEEE Std 1597.1-2022, and
+scores can differ from other FSV tools on the same data.
+
+- [`fsv_comparison`][gsim.common.fsv.fsv_comparison]
+- [`FSVComparison`][gsim.common.fsv.FSVComparison]
+- [`FSVMeasure`][gsim.common.fsv.FSVMeasure]
+- [`visual_scale`][gsim.common.fsv.visual_scale]
+
+Limits:
+
+- Each curve needs at least 26 points in the shared x range (Meep's default `num_freqs=11` is too few); only that
+  overlap is compared.
+- x must be uniformly spaced to 1 %. FDTD grids are uniform in wavelength and Meep grids in frequency, so resample one,
+  as above; for a log sweep pass `log10(f)`.
+- FSV compares real curves as given. Choose |S|, dB or unwrapped phase yourself; scores differ between scales.
+
+References: IEEE Std 1597.1-2008, clause 6, and IEEE Std 1597.2-2010, clause 7 and Annex H. Secondary: J. Bongiorno and
+A. Mariscotti, *Electronics* 11, 2532 (2022), [doi:10.3390/electronics11162532](https://doi.org/10.3390/electronics11162532);
+A. Duffy and A. Orlandi, *ACES Journal* 21(2), 164–172 (2006),
+[open copy](https://journals.riverpublishers.com/index.php/ACES/article/view/16497).
