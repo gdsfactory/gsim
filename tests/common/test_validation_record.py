@@ -1404,3 +1404,86 @@ def test_module_docstring_names_every_record_field():
     for f in dataclasses.fields(ValidationRecord):
         assert f"``{f.name}``" in doc, f.name
     assert "Reference.digest" in doc
+
+
+# --- review fixes ---------------------------------------------------------------------
+
+HUGE = 10**400  # float(HUGE) raises OverflowError
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: RangeAxis(name="w", unit="um", low=HUGE, high=HUGE),
+        lambda: RangeAxis(name="w", unit="um", low=0, high=1, points=[HUGE]),
+        lambda: SolverInfo(name="x", settings={"n": HUGE}),
+        lambda: ConvergenceCriterion(
+            quantity="t", condition="uncertainty", bound=HUGE, change="absolute"
+        ),
+    ],
+)
+def test_huge_int_is_a_value_error(build):
+    with pytest.raises(ValueError, match="finite"):
+        build()
+
+
+@pytest.mark.parametrize(
+    ("edit", "path"),
+    [
+        (lambda d: d["validated_range"][0].update(low=HUGE), r"validated_range\[0\]"),
+        (lambda d: d["solver"]["settings"].update(n=HUGE), r"solver.*settings"),
+        (
+            lambda d: d["comparisons"][0]["fsv"].update(threshold=HUGE),
+            r"comparisons\[0\]\.fsv\.threshold",
+        ),
+        (
+            lambda d: d["comparisons"][0]["fsv"]["gdm"].update(mean=HUGE),
+            r"comparisons\[0\]\.fsv\.gdm\.mean",
+        ),
+        (
+            lambda d: d["convergence"][0]["study"].update(tol=HUGE),
+            r"convergence\[0\]\.study\.tol",
+        ),
+    ],
+)
+def test_huge_int_in_a_file_is_a_value_error_with_path(tmp_path, edit, path):
+    _fails(tmp_path, edit, path)
+
+
+def test_huge_int_in_a_json_text_number(tmp_path):
+    text = write_validation_record(tmp_path / "r", make_record()).read_text("utf-8")
+    text = text.replace('"low": 1.5', f'"low": {"9" * 400}', 1)
+    p = tmp_path / "big.json"
+    p.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=r"validated_range\[0\]"):
+        read_validation_record(p)
+
+
+def test_record_is_unhashable():
+    with pytest.raises(TypeError):
+        hash(make_record())
+
+
+def test_close_bound_and_uncertainty_print_differently():
+    study = _study(0.1)
+    bound = float(np.nextafter(study.uncertainty, 0))
+    entry = ConvergenceEntry(quantity="t", parameter="resolution", study=study)
+    crit = ConvergenceCriterion(
+        quantity="t", condition="uncertainty", bound=bound, change="absolute"
+    )
+    o = _single(crit, convergence=[entry])
+    assert o.status == "not_met"
+    assert repr(bound) in o.statement
+    assert repr(study.uncertainty) in o.details[0]
+    assert repr(bound) in o.details[0]
+    assert repr(study.uncertainty) != repr(bound)
+
+
+def test_close_tol_prints_in_full():
+    entry = ConvergenceEntry(
+        quantity="t", parameter="resolution", study=_study(0.1 + 1e-12)
+    )
+    o = _single(
+        ConvergenceCriterion(quantity="t", condition="converged"), convergence=[entry]
+    )
+    assert repr(0.1 + 1e-12) in o.details[0]
