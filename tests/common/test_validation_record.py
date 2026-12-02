@@ -785,3 +785,661 @@ def test_no_warnings_with_caveats():
         assert len(r.caveats) == 2
         assert r.notes
         repr(r)
+
+
+# --- record file ----------------------------------------------------------------------
+
+import copy  # noqa: E402
+import dataclasses  # noqa: E402
+import doctest  # noqa: E402
+import json  # noqa: E402
+import re  # noqa: E402
+
+from gsim.common.validation_record import (  # noqa: E402
+    read_validation_record,
+    write_validation_record,
+)
+
+HEADER_AND_FIELDS = [
+    "format",
+    "version",
+    "name",
+    "intended_use",
+    "assumptions",
+    "quantities",
+    "criteria",
+    "validated_range",
+    "not_validated",
+    "references",
+    "comparisons",
+    "convergence",
+    "solver",
+]
+
+
+def _minimal_record():
+    """Record with every optional left out and no convergence study."""
+    base = make_record()
+    return ValidationRecord(
+        name="m",
+        intended_use="u",
+        quantities=[OutputQuantity(name="t", unit="1")],
+        criteria=[AssertedCriterion(category="validation", statement="s")],
+        validated_range=[RangeAxis(name="w", unit="um", low=1, high=2)],
+        references=[Reference(label="r", kind="analytic", source="s")],
+        comparisons=[
+            Comparison(quantity="t", reference="r", fsv=base.comparisons[0].fsv)
+        ],
+        solver=SolverInfo(name="x", gsim_version="1.2.3"),
+    )
+
+
+def _doc(**overrides):
+    """JSON-ready document of the fixture record, deep-copied and edited."""
+    doc = copy.deepcopy(make_record().to_dict())
+    doc.update(overrides)
+    return doc
+
+
+def _fails(tmp_path, edit, *patterns):
+    """Write the edited fixture document, read it, and check the error."""
+    doc = _doc()
+    edit(doc)
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(ValueError) as info:
+        read_validation_record(path)
+    message = str(info.value)
+    assert "bad.json" in message
+    for p in patterns:
+        assert re.search(p, message), (p, message)
+    # from_dict raises the same error without the file name.
+    with pytest.raises(ValueError) as info2:
+        ValidationRecord.from_dict(doc)
+    for p in patterns:
+        assert re.search(p, str(info2.value)), (p, str(info2.value))
+
+
+# R1
+@pytest.mark.parametrize("build", [make_record, _minimal_record])
+def test_dict_round_trip(build):
+    r = build()
+    assert ValidationRecord.from_dict(r.to_dict()) == r
+
+
+# R2
+@pytest.mark.parametrize("build", [make_record, _minimal_record])
+def test_file_round_trip(tmp_path, build):
+    r = build()
+    loaded = read_validation_record(write_validation_record(tmp_path / "r", r))
+    assert loaded == r
+    assert loaded.comparisons[0].fsv == r.comparisons[0].fsv
+    if r.convergence:
+        assert loaded.convergence[0].study == r.convergence[0].study
+        assert loaded.convergence[0].study.converged_level == 1
+        assert (
+            loaded.convergence[0].study.pointwise_step_change.flags.writeable is False
+        )
+    assert loaded.comparisons[0].fsv.gdm.pointwise.flags.writeable is False
+    assert loaded.comparisons[0].fsv.x.flags.writeable is False
+
+
+# R3
+def test_writes_are_byte_stable(tmp_path):
+    r = make_record()
+    p1 = write_validation_record(tmp_path / "a", r)
+    p2 = write_validation_record(tmp_path / "b", r)
+    p3 = write_validation_record(tmp_path / "c", read_validation_record(p1))
+    assert p1.read_bytes() == p2.read_bytes() == p3.read_bytes()
+
+
+# R4
+def test_file_is_portable_json(tmp_path):
+    path = write_validation_record(tmp_path / "r", make_record())
+    raw = path.read_bytes()
+    text = raw.decode("utf-8")
+    assert "\u03ba" in text  # literal character, not a six-character escape
+    assert text.endswith("}\n")
+    assert b"\r" not in raw
+    assert not re.search(r"\b(NaN|Infinity)\b", text)
+
+    def refuse(token):
+        raise AssertionError(token)
+
+    doc = json.loads(text, parse_constant=refuse)
+    study = doc["convergence"][0]["study"]
+    assert study["pointwise_step_change"][0][0] is None
+    assert text.startswith('{\n  "format": "gsim-validation-record",\n  "version": 1,')
+
+
+# R5
+def test_header_and_key_order():
+    doc = make_record().to_dict()
+    assert list(doc) == HEADER_AND_FIELDS
+    assert doc["format"] == VALIDATION_RECORD_FORMAT == "gsim-validation-record"
+    assert doc["version"] == VALIDATION_RECORD_VERSION == 1
+    assert [next(iter(c)) for c in doc["criteria"]] == ["kind"] * 3
+    assert [c["kind"] for c in doc["criteria"]] == ["fsv", "convergence", "asserted"]
+    assert list(doc["criteria"][0]) == [
+        "kind",
+        "quantity",
+        "reference",
+        "measure",
+        "statistic",
+        "limit",
+        "statement",
+    ]
+    assert list(doc["criteria"][2]) == [
+        "kind",
+        "quantity",
+        "category",
+        "statement",
+        "met",
+        "evidence",
+    ]
+    assert list(doc["quantities"][0]) == ["name", "unit", "definition"]
+    assert list(doc["validated_range"][0]) == ["name", "unit", "low", "high", "points"]
+    assert list(doc["references"][0]) == [
+        "label",
+        "kind",
+        "source",
+        "uncertainty",
+        "digest",
+    ]
+    assert list(doc["comparisons"][0]) == ["quantity", "reference", "axis", "fsv"]
+    fsv = doc["comparisons"][0]["fsv"]
+    assert list(fsv) == ["threshold", "breakpoint", "gdm", "adm", "fdm", "x"]
+    assert list(fsv["gdm"]) == ["mean", "grade", "spread", "histogram", "pointwise"]
+    entry = doc["convergence"][0]
+    assert list(entry) == ["quantity", "parameter", "parameter_unit", "study"]
+    assert list(entry["study"]) == [
+        "tol",
+        "change",
+        "converged_level",
+        "refinement",
+        "step_change",
+        "change_from_finest",
+        "pointwise_step_change",
+    ]
+    assert list(doc["solver"]) == [
+        "name",
+        "version",
+        "gsim_version",
+        "input_digest",
+        "settings",
+    ]
+
+
+def test_to_dict_is_json_ready_and_detached():
+    r = make_record()
+    doc = r.to_dict()
+    assert json.loads(json.dumps(doc, allow_nan=False)) == doc
+    doc["comparisons"][0]["fsv"]["x"][0] = 99.0
+    assert r.comparisons[0].fsv.x[0] == 1.5
+
+
+# R6
+def test_outcomes_are_not_stored():
+    r = make_record()
+    text = json.dumps(r.to_dict())
+    assert '"outcomes"' not in text
+    assert '"caveats"' not in text
+    assert '"notes"' not in text
+    assert '"mean_category"' not in text
+    assert ValidationRecord.from_dict(r.to_dict()).outcomes == r.outcomes
+
+
+# R7
+def test_suffix_and_return_value(tmp_path):
+    r = make_record()
+    assert write_validation_record(tmp_path / "rec", r) == tmp_path / "rec.json"
+    assert (tmp_path / "rec.json").is_file()
+    dotted = write_validation_record(str(tmp_path / "run.2026-12"), r)
+    assert dotted == tmp_path / "run.2026-12.json"
+    assert write_validation_record(tmp_path / "x.json", r) == tmp_path / "x.json"
+
+
+# R8
+def test_swapped_writer_arguments(tmp_path):
+    r = make_record()
+    with pytest.raises(TypeError, match="record"):
+        write_validation_record(r, tmp_path / "x")  # ty: ignore[invalid-argument-type]
+    with pytest.raises(TypeError, match="path"):
+        write_validation_record(5, r)  # ty: ignore[invalid-argument-type]
+    assert list(tmp_path.iterdir()) == []
+
+
+# R9
+def test_foreign_format_refused(tmp_path):
+    path = tmp_path / "model.json"
+    path.write_text(json.dumps({"format": "gsim-junction-model", "version": 1}))
+    with pytest.raises(ValueError, match="gsim-validation-record") as info:
+        read_validation_record(path)
+    assert "model.json" in str(info.value)
+    with pytest.raises(ValueError, match="gsim-validation-record"):
+        ValidationRecord.from_dict({"version": 1})
+
+
+# R10
+@pytest.mark.parametrize("version", [2, 0, "1", True, 1.0, None])
+def test_other_versions_refused(tmp_path, version):
+    _fails(tmp_path, lambda d: d.update(version=version), r"version", r"\b1\b")
+
+
+def test_missing_version_refused(tmp_path):
+    _fails(tmp_path, lambda d: d.pop("version"), r"version")
+
+
+# R11
+def test_unknown_keys_refused(tmp_path):
+    _fails(tmp_path, lambda d: d.update(extra=1), r"extra", "unknown")
+    _fails(
+        tmp_path,
+        lambda d: d["criteria"][0].update(tolerance=1),
+        r"criteria\[0\]\.tolerance",
+        "unknown",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["comparisons"][0]["fsv"]["gdm"].update(median=1),
+        r"comparisons\[0\]\.fsv\.gdm\.median",
+    )
+
+
+# R12
+def test_missing_keys_refused_with_path(tmp_path):
+    _fails(tmp_path, lambda d: d.pop("intended_use"), r"intended_use", "missing")
+    _fails(
+        tmp_path,
+        lambda d: d["references"][1].pop("source"),
+        r"references\[1\]\.source",
+        "missing",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["comparisons"][0]["fsv"].pop("x"),
+        r"comparisons\[0\]\.fsv\.x",
+        "missing",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["solver"].pop("gsim_version"),
+        r"solver\.gsim_version",
+        "missing",
+    )
+
+
+def test_minimal_document_loads_with_defaults():
+    doc = _doc()
+    for key in ("assumptions", "not_validated", "convergence"):
+        del doc[key]
+    for q in doc["quantities"]:
+        del q["definition"]
+    optional = {
+        "fsv": ("reference", "statement"),
+        "convergence": ("parameter", "bound", "change", "statement"),
+        "asserted": ("quantity", "met", "evidence"),
+    }
+    for c in doc["criteria"]:
+        for key in optional[c["kind"]]:
+            c.pop(key, None)
+    doc["criteria"][1]["condition"] = "converged"
+    for ref in doc["references"]:
+        del ref["uncertainty"], ref["digest"]
+    for c in doc["comparisons"]:
+        del c["axis"]
+    for ax in doc["validated_range"]:
+        del ax["points"]
+    del doc["solver"]["settings"]
+    r = ValidationRecord.from_dict(doc)
+    assert r.convergence == ()
+    assert r.assumptions == ()
+    assert r.not_validated is None
+    assert r.solver.settings == {}
+    assert isinstance(r.criteria[2], AssertedCriterion)
+    assert r.criteria[2].met is None
+
+
+# R13
+def test_tagged_union_on_load(tmp_path):
+    _fails(
+        tmp_path,
+        lambda d: d["criteria"][0].update(kind="tolerance"),
+        r"criteria\[0\]\.kind",
+        "tolerance",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["criteria"][0].pop("kind"),
+        r"criteria\[0\]\.kind",
+        "missing",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["criteria"][0].update(limit="Fair"),
+        r"criteria\[0\]\.limit",
+        "integer",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["criteria"][0].update(statistic="mean_category", limit=2),
+        r"criteria\[0\]\.limit",
+        "label",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["criteria"][0].update(limit=True),
+        r"criteria\[0\]\.limit",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["criteria"][1].update(bound=0.1),
+        r"criteria\[1\]",
+        "bound",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["criteria"][0].update(limit=7),
+        r"criteria\[0\]",
+        "limit",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["criteria"][0].update(quantity="nope"),
+        r"criteria\[0\]",
+        "nope",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["criteria"][2].update(met=1),
+        r"criteria\[2\]",
+        "met",
+    )
+
+
+# R14
+def test_non_finite_values_refused(tmp_path):
+    _fails(
+        tmp_path,
+        lambda d: d["comparisons"][0]["fsv"]["gdm"]["pointwise"].__setitem__(3, None),
+        r"comparisons\[0\]\.fsv\.gdm\.pointwise\[3\]",
+        "finite",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["comparisons"][0]["fsv"].update(threshold=None),
+        r"comparisons\[0\]\.fsv\.threshold",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["convergence"][0]["study"]["step_change"].__setitem__(0, None),
+        r"convergence\[0\]\.study\.step_change\[0\]",
+        "finite",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["solver"]["settings"].update(dx=None),
+        r"solver",
+        "dx",
+    )
+
+
+def test_non_finite_tokens_refused_in_a_file(tmp_path):
+    text = json.dumps(make_record().to_dict(), indent=2)
+    path = tmp_path / "nan.json"
+    path.write_text(text.replace('"tol": 0.1', '"tol": NaN'), encoding="utf-8")
+    with pytest.raises(ValueError, match="NaN") as info:
+        read_validation_record(path)
+    assert "nan.json" in str(info.value)
+
+
+def test_write_refuses_non_finite_arrays(tmp_path):
+    r = make_record()
+    cmp = r.comparisons[0].fsv
+    bad = np.array(cmp.gdm.pointwise)
+    bad[2] = np.nan
+    broken = dataclasses.replace(cmp, gdm=dataclasses.replace(cmp.gdm, pointwise=bad))
+    comparisons = [dataclasses.replace(r.comparisons[0], fsv=broken), r.comparisons[1]]
+    r2 = make_record(comparisons=comparisons)
+    with pytest.raises(ValueError, match=r"comparisons\[0\]\.fsv\.gdm\.pointwise"):
+        r2.to_dict()
+    with pytest.raises(ValueError, match=r"comparisons\[0\]\.fsv\.gdm\.pointwise"):
+        write_validation_record(tmp_path / "x", r2)
+    assert list(tmp_path.iterdir()) == []
+
+
+# R15
+def test_derived_fields_checked_on_load(tmp_path):
+    _fails(
+        tmp_path,
+        lambda d: d["comparisons"][0]["fsv"]["gdm"].update(grade=3),
+        r"comparisons\[0\]\.fsv\.gdm\.grade",
+        "recomputed|differs|match",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["comparisons"][0]["fsv"]["gdm"].update(grade=9),
+        r"comparisons\[0\]\.fsv\.gdm\.grade",
+        "1 to 6",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["comparisons"][0]["fsv"]["adm"].update(spread=0),
+        r"comparisons\[0\]\.fsv\.adm\.spread",
+        "1 to 6",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["comparisons"][0]["fsv"]["gdm"]["histogram"].pop(),
+        r"comparisons\[0\]\.fsv\.gdm\.histogram",
+        "6",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["comparisons"][0]["fsv"]["fdm"]["histogram"].__setitem__(0, 0.5),
+        r"comparisons\[0\]\.fsv\.fdm\.histogram",
+        "sum",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["comparisons"][1]["fsv"]["gdm"].update(mean=0.3),
+        r"comparisons\[1\]\.fsv\.gdm\.mean",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["comparisons"][0]["fsv"]["x"].pop(),
+        r"comparisons\[0\]\.fsv\.x",
+        "length|samples",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["comparisons"][0]["fsv"].update(threshold=1.5),
+        r"comparisons\[0\]\.fsv\.threshold",
+        "threshold",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["convergence"][0]["study"]["step_change"].__setitem__(2, 0.5),
+        r"convergence\[0\]\.study\.step_change",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["convergence"][0]["study"].update(converged_level=7),
+        r"convergence\[0\]\.study\.converged_level",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["convergence"][0]["study"].update(converged_level=0),
+        r"convergence\[0\]\.study\.converged_level",
+        "recomputed|differs|match",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["convergence"][0]["study"].update(converged_level=None),
+        r"convergence\[0\]\.study\.converged_level",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["convergence"][0]["study"]["change_from_finest"].__setitem__(
+            3, 0.1
+        ),
+        r"convergence\[0\]\.study\.change_from_finest",
+        "last",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["convergence"][0]["study"]["change_from_finest"].pop(),
+        r"convergence\[0\]\.study\.change_from_finest",
+        "list of 4",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["convergence"][0]["study"].update(tol=0.01),
+        r"convergence\[0\]\.study\.converged_level",
+    )
+
+
+def test_record_level_checks_rerun_on_load(tmp_path):
+    _fails(
+        tmp_path,
+        lambda d: d["comparisons"][0].update(reference="ghost"),
+        r"comparisons\[0\]",
+        "ghost",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["validated_range"][0].update(high=1.9),
+        r"comparisons\[0\]",
+        "slice",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["quantities"][0].update(unit=""),
+        r"quantities\[0\]",
+        "unit",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d["references"][0].update(digest="XYZ"),
+        r"references\[0\]",
+        "digest",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d.update(criteria=[]),
+        "criteria",
+        "empty",
+    )
+    _fails(
+        tmp_path,
+        lambda d: d.update(quantities={"name": "t"}),
+        r"quantities",
+        "list",
+    )
+
+
+# R16
+def test_malformed_files(tmp_path):
+    path = tmp_path / "junk.json"
+    path.write_text("not json {", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"junk\.json"):
+        read_validation_record(path)
+    path.write_bytes(b"\xff\xfe\x00bad")
+    with pytest.raises(ValueError, match=r"junk\.json"):
+        read_validation_record(path)
+    path.write_text("[1, 2]", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"junk\.json"):
+        read_validation_record(path)
+    path.write_text('{"format": "gsim-validation-record", "version": 1, "version": 1}')
+    with pytest.raises(ValueError, match=r"duplicate"):
+        read_validation_record(path)
+    with pytest.raises(FileNotFoundError):
+        read_validation_record(tmp_path / "missing.json")
+
+
+def test_failed_load_is_not_partial():
+    doc = _doc()
+    doc["comparisons"][1]["fsv"]["gdm"]["grade"] = 6
+    with pytest.raises(ValueError, match=r"comparisons\[1\]"):
+        ValidationRecord.from_dict(doc)
+
+
+# R36
+def test_types_survive_a_round_trip(tmp_path):
+    r = make_record(
+        solver=SolverInfo(
+            name="Meep",
+            version="1.30",
+            input_digest=DIGEST,
+            settings={"n": 1, "dx": 1.0, "pml": True, "mode": "te", "off": False},
+        ),
+        validated_range=[
+            RangeAxis(name="wavelength", unit="um", low=1.5, high=1.6, points=None)
+        ],
+        assumptions=["a", "b"],
+        not_validated="above 1.6 um",
+    )
+    loaded = read_validation_record(write_validation_record(tmp_path / "r", r))
+    s = loaded.solver.settings
+    assert type(s["n"]) is int
+    assert type(s["dx"]) is float
+    assert type(s["pml"]) is bool
+    assert type(s["off"]) is bool
+    assert s["mode"] == "te"
+    with pytest.raises(TypeError):
+        s["n"] = 2  # ty: ignore[invalid-assignment]
+    assert loaded.assumptions == ("a", "b")
+    assert isinstance(loaded.quantities, tuple)
+    assert isinstance(loaded.criteria, tuple)
+    assert isinstance(loaded.comparisons, tuple)
+    assert isinstance(loaded.criteria[0], FSVCriterion)
+    assert loaded.criteria[0].limit == 4
+    assert type(loaded.criteria[0].limit) is int
+    assert loaded.not_validated == "above 1.6 um"
+    assert loaded == r
+    assert list(s) == ["n", "dx", "pml", "mode", "off"]
+
+
+def test_range_axis_points_round_trip(tmp_path):
+    ax = RangeAxis(name="wavelength", unit="um", low=1.5, high=1.6, points=[1.6, 1.5])
+    base = make_record()
+    r = make_record(
+        validated_range=[ax, RangeAxis(name="gap", unit="nm", low=100, high=200)],
+        comparisons=[dataclasses.replace(c, axis=None) for c in base.comparisons],
+    )
+    loaded = read_validation_record(write_validation_record(tmp_path / "r", r))
+    assert loaded.validated_range[0].points == (1.6, 1.5)
+    assert type(loaded.validated_range[1].low) is int
+    assert loaded == r
+
+
+# R37
+def test_stored_gsim_version_is_kept(tmp_path):
+    doc = _doc()
+    doc["solver"]["gsim_version"] = "0.0.1"
+    path = tmp_path / "old.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert read_validation_record(path).solver.gsim_version == "0.0.1"
+    assert ValidationRecord.from_dict(doc).solver.gsim_version == "0.0.1"
+
+
+# R41
+def test_module_doctests_run():
+    result = doctest.testmod(vr)
+    assert result.failed == 0
+    assert result.attempted > 0
+
+
+def test_study_with_multi_dimensional_samples_round_trips(tmp_path):
+    h = np.array([1.0, 0.5, 0.25, 0.125])
+    values = 1.0 + 0.2 * h[:, None, None] ** 2 * np.ones((4, 2, 3))
+    valid = np.ones(values.shape, dtype=bool)
+    valid[2, 1, 2] = False
+    study = convergence_study(h, values, tol=0.1, valid=valid)
+    assert study.pointwise_step_change.shape == (3, 2, 3)
+    r = make_record(
+        convergence=[ConvergenceEntry(quantity="t", parameter="p", study=study)]
+    )
+    loaded = read_validation_record(write_validation_record(tmp_path / "r", r))
+    assert loaded.convergence[0].study == study
+    assert loaded.convergence[0].study.pointwise_step_change.shape == (3, 2, 3)
