@@ -111,3 +111,79 @@ def test_a_raw_layer_taken_under_ihp_does_not_split_the_slab_layer() -> None:
     component = gf.Component()
     component.add_polygon([(0, 0), (2, 0), (2, 1), (0, 1)], layer=gf.gpdk.LAYER.SLAB150)
     assert _area(component, (2, 0)) == 2_000_000
+
+
+def _vacate_slot(slot: int, wanted: tuple[int, int], above: int) -> None:
+    """Move a foreign ``(layer, datatype)`` off ``slot``, if one sits there.
+
+    Other test modules register raw layers under the generic PDK, and one of
+    them can sit on a slot IHP reserves, where IHP cannot reclaim it past a
+    cached cell. This test is about where the helper puts a displaced layer, so
+    it starts from a layout in which IHP's slot is free of that.
+    """
+    layout = kf.kcl.layout
+    if not layout.is_valid_layer(slot):
+        return
+    info = layout.get_info(slot)
+    held = (info.layer, info.datatype)
+    if held == wanted:
+        return
+    twins = [
+        index
+        for index in layout.layer_indexes()
+        if index != slot
+        and (layout.get_info(index).layer, layout.get_info(index).datatype) == held
+    ]
+    locked = [cell for cell in layout.each_cell() if cell.is_locked()]
+    for cell in locked:
+        cell.locked = False
+    try:
+        if twins:
+            new_home = twins[0]
+        else:
+            new_home = above
+            while layout.is_valid_layer(new_home):
+                new_home += 1
+            layout.insert_layer_at(new_home, kdb.LayerInfo(*held))
+        layout.move_layer(slot, new_home)
+        layout.delete_layer(slot)
+    finally:
+        for cell in locked:
+            cell.locked = True
+
+
+@pytest.mark.usefixtures("locked_cell")
+def test_a_displaced_layer_stays_off_the_ihp_enum_slots() -> None:
+    ihp = pytest.importorskip("ihp")
+    layout = kf.kcl.layout
+    generic_slots = {int(layer) for layer in gf.gpdk.LAYER}  # ty: ignore[not-iterable]
+    ihp_slots = {int(layer) for layer in ihp.LAYER}
+    restore_generic_pdk()
+    _vacate_slot(int(ihp.LAYER.ActivOPC), (1, 26), max(generic_slots | ihp_slots) + 1)
+    ihp.PDK.activate()
+    # the foreign layer takes a generic slot IHP's activation freed
+    raw = min(slot for slot in generic_slots if not layout.is_valid_layer(slot))
+    layout.insert_layer_at(raw, kdb.LayerInfo(250, 0))
+    foreign = gf.Component()
+    foreign.shapes(raw).insert(BOX)
+
+    restore_generic_pdk()  # the generic PDK needs the slot back
+
+    _assert_clean()
+    home = layout.find_layer(250, 0)
+    assert home is not None
+    assert home not in generic_slots | ihp_slots
+    assert _area(foreign, (250, 0)) == 1_000_000
+
+    ihp.PDK.activate()  # the cached cell is still locked
+
+    slot = int(ihp.LAYER.ActivOPC)
+    info = layout.get_info(slot)
+    assert (info.layer, info.datatype, info.name) == (1, 26, "ActivOPC")
+    assert layout.find_layer(250, 0) == home != slot
+    assert layout.find_layer(1, 26) == slot
+    component = gf.Component()
+    component.add_polygon([(0, 0), (2, 0), (2, 1), (0, 1)], layer=ihp.LAYER.ActivOPC)
+    assert _area(component, (1, 26)) == 2_000_000
+    assert _area(component, (250, 0)) == 0
+    assert _area(foreign, (250, 0)) == 1_000_000

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import sys
@@ -62,7 +63,12 @@ def restore_generic_pdk() -> None:
     This activates the generic PDK, moves a foreign layer out of any generic
     slot, names each slot as the enum does and merges duplicate ``(layer,
     datatype)`` layers into the enum's slot, unlocking cells for the moment it
-    takes. Shapes are moved, never dropped.
+    takes. Shapes are moved, never dropped. A displaced layer goes above the
+    highest index of the generic and IHP layer enums, never into the lowest
+    free slot, which can be a pruned IHP slot that IHP could not reclaim.
+
+    Root cause: gdsfactory swallows the move_layer/delete_layer error on locked
+    cells (https://github.com/gdsfactory/gdsfactory/issues/4967).
     """
     try:
         import gdsfactory as gf
@@ -77,6 +83,23 @@ def restore_generic_pdk() -> None:
     def tuple_of(index: int) -> tuple[int, int]:
         info = layout.get_info(index)
         return info.layer, info.datatype
+
+    def free_slot_above_enums() -> int:
+        """First free index above every slot the generic and IHP enums reserve.
+
+        ``insert_layer`` would take the lowest free index, and after IHP was
+        active that is a pruned IHP slot a cached cell then stops IHP from
+        reclaiming.
+        """
+        slots = [int(layer) for layer in gf.gpdk.LAYER]  # ty: ignore[not-iterable]
+        with contextlib.suppress(ImportError, AttributeError):
+            import ihp
+
+            slots += [int(layer) for layer in ihp.LAYER]  # ty: ignore[not-iterable]
+        index = max(slots) + 1
+        while layout.is_valid_layer(index):
+            index += 1
+        return index
 
     locked = [cell for cell in layout.each_cell() if cell.is_locked()]
     for cell in locked:
@@ -97,7 +120,8 @@ def restore_generic_pdk() -> None:
                 if twins:
                     new_home = twins[0]
                 else:
-                    new_home = layout.insert_layer(kdb.LayerInfo(*held))
+                    new_home = free_slot_above_enums()
+                    layout.insert_layer_at(new_home, kdb.LayerInfo(*held))
                 layout.move_layer(slot, new_home)
                 layout.delete_layer(slot)
                 changed = True
