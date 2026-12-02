@@ -79,9 +79,10 @@ gap while keeping the ADM.
 
 from __future__ import annotations
 
+import dataclasses
 import warnings
 from dataclasses import dataclass
-from typing import overload
+from typing import Any, overload
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -120,9 +121,28 @@ _SPACING_TOL = 1e-2
 _OVERLAP_WARN_FRACTION = 0.9
 
 
+def _same_fields(a: Any, b: Any) -> bool:
+    """Whether every dataclass field of ``a`` and ``b`` is equal.
+
+    Arrays compare with ``np.array_equal(equal_nan=True)``: exact, shape-sensitive,
+    NaN equals NaN, ``0.0`` equals ``-0.0``. Other fields compare with ``==``.
+    """
+    for f in dataclasses.fields(a):
+        x, y = getattr(a, f.name), getattr(b, f.name)
+        if isinstance(x, np.ndarray) or isinstance(y, np.ndarray):
+            if not np.array_equal(x, y, equal_nan=True):
+                return False
+        elif x != y:
+            return False
+    return True
+
+
 @dataclass(frozen=True, eq=False, repr=False)
 class FSVMeasure:
     """One FSV difference measure (ADM, FDM or GDM) on the working grid.
+
+    Instances compare equal when every field is equal, arrays exactly (NaN equals
+    NaN); they are not hashable.
 
     Attributes:
         pointwise: Measure at every point of the working grid, non-negative.
@@ -156,6 +176,14 @@ class FSVMeasure:
         """Visual scale V of :attr:`mean`, about 1 to 6 (IEEE 1597.1 Table 4)."""
         return visual_scale(self.mean)
 
+    __hash__ = None  # type: ignore[assignment]
+
+    def __eq__(self, other: object) -> bool:
+        """Field-by-field equality; arrays exactly, NaN equal to NaN."""
+        if type(other) is not type(self):
+            return NotImplemented
+        return _same_fields(self, other)
+
     def __repr__(self) -> str:
         """One-line summary."""
         return (
@@ -167,6 +195,9 @@ class FSVMeasure:
 @dataclass(frozen=True, eq=False, repr=False)
 class FSVComparison:
     """Feature Selective Validation of two curves, from :func:`fsv_comparison`.
+
+    Instances compare equal when every field is equal, arrays exactly (NaN equals
+    NaN); they are not hashable.
 
     Attributes:
         x: Ascending working grid; the sample index when no x was given.
@@ -184,6 +215,14 @@ class FSVComparison:
     gdm: FSVMeasure
     breakpoint: int
     threshold: float
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __eq__(self, other: object) -> bool:
+        """Field-by-field equality; arrays exactly, NaN equal to NaN."""
+        if type(other) is not type(self):
+            return NotImplemented
+        return _same_fields(self, other)
 
     def __repr__(self) -> str:
         """One-line summary of the three measures."""

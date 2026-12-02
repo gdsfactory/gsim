@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import doctest
+import inspect
 from pathlib import Path
 
 import numpy as np
@@ -249,6 +250,62 @@ class TestResultObject:
         assert len(text) < 400
         assert "\n" not in text
         assert isinstance(s, ConvergenceStudy)
+
+
+class TestValueEquality:
+    @staticmethod
+    def masked():
+        valid = np.ones(sequence().shape, dtype=bool)
+        valid[0, 2] = False
+        return study(valid=valid)
+
+    def test_two_independent_computations_are_equal(self):
+        a, b = study(), study()
+        assert a is not b
+        assert a == b
+        m1, m2 = self.masked(), self.masked()
+        assert np.isnan(m1.pointwise_step_change).any()
+        assert m1 is not m2
+        assert m1 == m2
+
+    def test_any_field_difference_breaks_equality(self):
+        s = study()
+        bumped = s.step_change.copy()
+        bumped[0] += 1e-15
+        for changed in (
+            dataclasses.replace(s, tol=s.tol * 2),
+            dataclasses.replace(s, change="relative"),
+            dataclasses.replace(s, converged_level=None),
+            dataclasses.replace(s, step_change=bumped),
+            dataclasses.replace(s, refinement=s.refinement + 1.0),
+        ):
+            assert changed != s
+
+    def test_arrays_of_different_shape_are_unequal(self):
+        s = study()
+        a = dataclasses.replace(s, pointwise_step_change=np.zeros((3, 7)))
+        b = dataclasses.replace(s, pointwise_step_change=np.zeros((3, 1, 7)))
+        assert a != b
+
+    def test_results_are_not_hashable(self):
+        with pytest.raises(TypeError):
+            hash(study())
+
+    def test_other_types_compare_unequal_without_error(self):
+        s = study()
+        assert (s == "study") is False
+        assert s != 3
+
+    def test_signed_zero_equals_zero(self):
+        s = study()
+        a = dataclasses.replace(s, pointwise_step_change=np.zeros((3, 7)))
+        b = dataclasses.replace(s, pointwise_step_change=-np.zeros((3, 7)))
+        assert a == b
+
+    def test_docstring_states_the_equality_rule(self):
+        assert "arrays exactly (NaN equals NaN); they are not hashable." in " ".join(
+            (inspect.getdoc(ConvergenceStudy) or "").split()
+        )
 
 
 class TestModule:
