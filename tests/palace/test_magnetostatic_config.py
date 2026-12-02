@@ -18,7 +18,7 @@ from gsim.palace.mesh.config_generator import generate_palace_config
 from gsim.palace.mesh.validation import check_lumped_port_geometry, validate_mesh
 from gsim.palace.models import MagnetostaticConfig, MagnetostaticSolverConfig
 from gsim.palace.ports.config import PalacePort, PortGeometry, PortType
-from tests._electrode_layouts import stack
+from tests._electrode_layouts import LAYERS, stack
 
 # Group numbers: m1 shell 10 11, m2 shell 12 13, PEC block 14, via sides 15 16,
 # source sheets 20 21, outer wall 30 31, volumes 1 2.
@@ -189,6 +189,33 @@ def test_an_absorbing_wall_is_refused(tmp_path) -> None:
 COARSE = {"refined_mesh_size": 2.0, "max_mesh_size": 30.0}
 
 
+def _two_loop_sim() -> MagnetostaticSim:
+    """Two rectangular loops on separate layers, each with a 2 µm source gap."""
+    gf.gpdk.PDK.activate()
+    component = gf.Component()
+    boxes = [(-3, 0, -1, 10), (1, 0, 3, 10), (-3, 10, 3, 12)]
+    sim = MagnetostaticSim()
+    for source_name, layer_name, plus_x in (("A", "m2", -2), ("B", "m1", 2)):
+        layer = (LAYERS[layer_name][0], 0)
+        for x0, y0, x1, y1 in boxes:
+            component.add_polygon([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], layer=layer)
+        plus, minus = f"{source_name}_P1", f"{source_name}_P2"
+        for port_name, x in ((plus, plus_x), (minus, -plus_x)):
+            component.add_port(
+                name=port_name,
+                center=(x, 0),
+                width=2,
+                orientation=270,
+                port_type="electrical",
+                layer=layer,
+            )
+        sim.add_current_source(source_name, plus_port=plus, minus_port=minus)
+    sim.set_geometry(component)
+    sim.set_stack(stack())
+    sim.set_airbox(margin_x=12, margin_y=12, z_above=12, z_below=12)
+    return sim
+
+
 def _meshed(sim: MagnetostaticSim, output_dir) -> dict:
     """Mesh a sim, write its config and read back what the run would use."""
     sim.set_output_dir(output_dir)
@@ -207,22 +234,14 @@ def _meshed(sim: MagnetostaticSim, output_dir) -> dict:
 
 @pytest.fixture(scope="module")
 def stacked_pair(tmp_path_factory) -> dict[str, dict]:
-    """The stacked IHP coil pair meshed twice, with source B one way then reversed."""
-    pytest.importorskip("ihp")
-    from tests._cloud_fixtures import inductor2_pair
-
-    runs = {}
-    for run in ("forward", "reversed"):
-        sim = MagnetostaticSim()
-        sim.set_geometry(inductor2_pair(stacked=True))
-        sim.set_stack(substrate_thickness=2.0)
-        sim.set_airbox(margin_x=20, margin_y=20, z_above=20, z_below=20)
-        sim.add_current_source("A", plus_port="A_P1", minus_port="A_P2")
-        sim.add_current_source("B", plus_port="B_P1", minus_port="B_P2")
-        if run == "reversed":
-            sim.add_current_source("B", plus_port="B_P2", minus_port="B_P1")
-        runs[run] = _meshed(sim, tmp_path_factory.mktemp(run))
-    return runs
+    """Mesh the same loop pair with each direction of source B."""
+    forward = _meshed(_two_loop_sim(), tmp_path_factory.mktemp("forward"))
+    reversed_sim = _two_loop_sim()
+    reversed_sim.add_current_source("B", plus_port="B_P2", minus_port="B_P1")
+    return {
+        "forward": forward,
+        "reversed": _meshed(reversed_sim, tmp_path_factory.mktemp("reversed")),
+    }
 
 
 def test_reversing_a_source_keeps_the_mesh_and_flips_only_its_direction(
@@ -276,7 +295,7 @@ def test_the_port_information_names_surface_currents_without_z0(
         ("B", "surface_current"),
     ]
     assert all("Z0" not in p for p in ports)
-    assert ports[0]["length"] == pytest.approx(2.1)  # the gap between the leads
+    assert ports[0]["length"] == pytest.approx(2.0)  # the gap between the leads
 
 
 def test_ports_a_driven_sim_configured_on_the_component_are_not_meshed(
@@ -319,16 +338,8 @@ def test_planar_conductors_are_refused(tmp_path) -> None:
 
 @pytest.fixture
 def meshed_pair(tmp_path) -> MagnetostaticSim:
-    """The stacked IHP coil pair, meshed and ready for ``validate_mesh``."""
-    pytest.importorskip("ihp")
-    from tests._cloud_fixtures import inductor2_pair
-
-    sim = MagnetostaticSim()
-    sim.set_geometry(inductor2_pair(stacked=True))
-    sim.set_stack(substrate_thickness=2.0)
-    sim.set_airbox(margin_x=20, margin_y=20, z_above=20, z_below=20)
-    sim.add_current_source("A", plus_port="A_P1", minus_port="A_P2")
-    sim.add_current_source("B", plus_port="B_P1", minus_port="B_P2")
+    """A fresh loop mesh for validation cases that change its groups or config."""
+    sim = _two_loop_sim()
     sim.set_output_dir(tmp_path)
     sim.mesh(**COARSE)
     return sim
@@ -342,10 +353,10 @@ def test_validate_mesh_accepts_a_meshed_pair(meshed_pair) -> None:
 def test_validate_mesh_flags_a_source_sheet_that_touches_no_pec(
     meshed_pair,
 ) -> None:
-    # Coil A is TopMetal2; losing its surfaces leaves sheet A floating in
+    # Loop A is on m2; losing its surfaces leaves sheet A floating in
     # dielectric, as when a boolean cut consumes the leads.
     conductors = meshed_pair.mesh_groups["conductor_surfaces"]
-    del conductors["topmetal2_xy"], conductors["topmetal2_z"]
+    del conductors["m2_xy"], conductors["m2_z"]
     errors = validate_mesh(meshed_pair).errors
     assert any("surface currents [1]" in e and "share no nodes" in e for e in errors), (
         errors
