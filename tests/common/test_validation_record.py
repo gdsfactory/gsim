@@ -37,7 +37,6 @@ def test_constants():
     assert VALIDATION_RECORD_VERSION == 1
 
 
-# R38
 def test_pinned_digests():
     assert reference_digest(Y) == (
         "ca5a3a978905d40788658b3d105cc7cfadfe28f648e8dff96733d30079b90675"
@@ -57,7 +56,6 @@ def test_matches_reimplementation(with_x):
     assert reference_digest(y, x=x) == _expected(y, x)
 
 
-# R39
 def test_canonicalisation():
     base = reference_digest(Y)
     assert reference_digest([1.0, 0.0, 2.5]) == base
@@ -80,7 +78,6 @@ def test_descending_x_accepted_and_hashed_as_given():
     assert d != reference_digest(Y, x=X)
 
 
-# R40
 def test_failures():
     with pytest.raises(ValueError, match="1-D"):
         reference_digest([[1.0, 2.0], [3.0, 4.0]])
@@ -203,7 +200,6 @@ def test_record_builds_and_normalises_containers():
     assert r.not_validated is None
 
 
-# R36
 def test_settings_read_only_and_typed():
     s = SolverInfo(name="x", settings={"n": 1, "dx": 1.0, "pml": True, "mode": "te"})
     with pytest.raises(TypeError):
@@ -220,7 +216,6 @@ def test_settings_read_only_and_typed():
     assert type(s3.settings["f"]) is float
 
 
-# R14 (construction half)
 def test_settings_refuse_non_finite_and_other_types():
     with pytest.raises(ValueError, match=r"settings\['dx'\]"):
         SolverInfo(name="x", settings={"dx": float("nan")})
@@ -228,13 +223,11 @@ def test_settings_refuse_non_finite_and_other_types():
         SolverInfo(name="x", settings={"dx": [1]})
 
 
-# R37
 def test_default_gsim_version_is_the_installed_one():
     assert SolverInfo(name="x").gsim_version == importlib.metadata.version("gsim")
     assert SolverInfo(name="x", gsim_version="0.0.1").gsim_version == "0.0.1"
 
 
-# R35
 @pytest.mark.parametrize(
     "build",
     [
@@ -249,7 +242,6 @@ def test_digest_format(build):
             build(bad)
 
 
-# R34
 def test_field_checks():
     with pytest.raises(ValueError, match="name"):
         OutputQuantity(name="", unit="1")
@@ -342,7 +334,6 @@ def test_range_axis_points():
             RangeAxis(name="gap", unit="nm", low=100, high=300, points=bad)
 
 
-# R31
 def test_duplicates_refused():
     q = OutputQuantity(name="t", unit="1")
     with pytest.raises(ValueError, match=r"duplicate.*'t'"):
@@ -362,7 +353,6 @@ def test_duplicates_refused():
         make_record(validated_range=[ax, ax])
 
 
-# R32
 def test_unknown_cross_references_refused():
     base = make_record()
     bad_q = FSVCriterion(quantity="zz", measure="gdm", statistic="grade", limit=2)
@@ -394,7 +384,6 @@ def test_unknown_cross_references_refused():
         )
 
 
-# R25
 def test_change_mode_mismatch_refused():
     crit = ConvergenceCriterion(
         quantity="t", condition="uncertainty", bound=0.1, change="relative"
@@ -412,7 +401,6 @@ def test_change_mode_mismatch_refused():
     make_record(criteria=[ok])
 
 
-# R33
 def _record_with_x(x):
     fsv = fsv_comparison(np.ones(N), np.ones(N), x1=x, x2=x)
     return make_record(
@@ -472,7 +460,6 @@ def test_comparison_needs_fsv_comparison():
         ConvergenceEntry(quantity="t", parameter="p", study=1)
 
 
-# R44
 def test_union_works_with_isinstance():
     for c in (
         FSVCriterion(quantity="t", measure="gdm", statistic="grade", limit=2),
@@ -485,7 +472,6 @@ def test_union_works_with_isinstance():
     )
 
 
-# R43
 def test_public_surface_and_imports():
     assert len(vr.__all__) == 17
     assert "ValidationRecord" not in gsim.common.__all__
@@ -547,7 +533,6 @@ def _meas_only(**overrides):
     }
 
 
-# R17
 def test_fsv_met_at_the_inclusive_limit():
     kw = _meas_only()
     assert _single(_fsv(limit=4), **kw).status == "met"
@@ -555,7 +540,6 @@ def test_fsv_met_at_the_inclusive_limit():
     assert _single(_fsv(limit=5), **kw).status == "met"
 
 
-# R18
 def test_fsv_not_met_beyond_the_limit():
     kw = _meas_only()
     assert _single(_fsv(limit=3), **kw).status == "not_met"
@@ -565,7 +549,6 @@ def test_fsv_not_met_beyond_the_limit():
     assert _single(_fsv(statistic="spread", limit=1), **kw).status == "met"
 
 
-# R19
 def test_fsv_every_match_must_meet():
     o = _single(_fsv(limit=2))
     assert o.status == "not_met"
@@ -589,7 +572,6 @@ def test_fsv_threshold_is_the_comparisons_own():
     assert base.comparisons[0].fsv.threshold == 0.85
 
 
-# R20
 def test_fsv_not_evaluated_without_a_comparison():
     other = OutputQuantity(name="u", unit="1")
     base = make_record()
@@ -603,7 +585,6 @@ def test_fsv_not_evaluated_without_a_comparison():
     assert o.details == ()
 
 
-# R21
 def test_derived_category():
     meas = _single(_fsv(limit=4, reference="meas"))
     exact = _single(_fsv(limit=4, reference="exact"))
@@ -635,7 +616,6 @@ def test_fsv_category_with_no_match_is_validation():
     assert r.outcomes[0].category == "validation"
 
 
-# R22
 @pytest.mark.parametrize(("tol", "status"), [(0.1, "met"), (0.01, "not_met")])
 def test_convergence_converged(tol, status):
     entry = ConvergenceEntry(quantity="t", parameter="resolution", study=_study(tol))
@@ -645,7 +625,6 @@ def test_convergence_converged(tol, status):
     assert o.status == status
 
 
-# R23
 def test_convergence_uncertainty_at_the_boundary():
     study = _study(0.1)
     assert study.uncertainty == pytest.approx(0.09375, rel=1e-12)
@@ -662,7 +641,6 @@ def test_convergence_uncertainty_at_the_boundary():
     assert status(0.1) == "met"
 
 
-# R24
 def test_convergence_parameter_filter_and_missing_evidence():
     ok = ConvergenceEntry(quantity="t", parameter="resolution", study=_study(0.1))
     bad = ConvergenceEntry(quantity="t", parameter="decay_by", study=_study(0.01))
@@ -685,7 +663,6 @@ def test_convergence_parameter_filter_and_missing_evidence():
     assert o.details == ()
 
 
-# R26
 @pytest.mark.parametrize(
     ("met", "status"), [(True, "met"), (False, "not_met"), (None, "not_evaluated")]
 )
@@ -707,7 +684,6 @@ def test_evaluated_outcomes_are_not_asserted():
     assert _single(_fsv(limit=4)).asserted is False
 
 
-# R27
 def test_statements():
     o = _single(_fsv(limit=2, reference="meas"))
     for part in ("GDM", "grade", "2", "meas"):
@@ -729,7 +705,6 @@ def test_statements():
         assert part in conv.statement
 
 
-# R28
 def test_caveats_are_the_outcomes_not_met_in_order():
     crits = [
         _fsv(limit=4),  # met
@@ -748,7 +723,6 @@ def test_caveats_are_the_outcomes_not_met_in_order():
     assert [o.criterion for o in r.outcomes] == crits
 
 
-# R29
 def test_notes():
     assert make_record().notes == ()
     base = make_record()
@@ -771,7 +745,6 @@ def test_notes():
     assert r.notes == ("numerical uncertainty not characterised: no convergence study",)
 
 
-# R30
 def test_no_warnings_with_caveats():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -860,14 +833,12 @@ def _fails(tmp_path, edit, *patterns):
         assert re.search(p, str(info2.value)), (p, str(info2.value))
 
 
-# R1
 @pytest.mark.parametrize("build", [make_record, _minimal_record])
 def test_dict_round_trip(build):
     r = build()
     assert ValidationRecord.from_dict(r.to_dict()) == r
 
 
-# R2
 @pytest.mark.parametrize("build", [make_record, _minimal_record])
 def test_file_round_trip(tmp_path, build):
     r = build()
@@ -884,7 +855,6 @@ def test_file_round_trip(tmp_path, build):
     assert loaded.comparisons[0].fsv.x.flags.writeable is False
 
 
-# R3
 def test_writes_are_byte_stable(tmp_path):
     r = make_record()
     p1 = write_validation_record(tmp_path / "a", r)
@@ -893,7 +863,6 @@ def test_writes_are_byte_stable(tmp_path):
     assert p1.read_bytes() == p2.read_bytes() == p3.read_bytes()
 
 
-# R4
 def test_file_is_portable_json(tmp_path):
     path = write_validation_record(tmp_path / "r", make_record())
     raw = path.read_bytes()
@@ -912,7 +881,6 @@ def test_file_is_portable_json(tmp_path):
     assert text.startswith('{\n  "format": "gsim-validation-record",\n  "version": 1,')
 
 
-# R5
 def test_header_and_key_order():
     doc = make_record().to_dict()
     assert list(doc) == HEADER_AND_FIELDS
@@ -978,7 +946,6 @@ def test_to_dict_is_json_ready_and_detached():
     assert r.comparisons[0].fsv.x[0] == 1.5
 
 
-# R6
 def test_outcomes_are_not_stored():
     r = make_record()
     text = json.dumps(r.to_dict())
@@ -989,7 +956,6 @@ def test_outcomes_are_not_stored():
     assert ValidationRecord.from_dict(r.to_dict()).outcomes == r.outcomes
 
 
-# R7
 def test_suffix_and_return_value(tmp_path):
     r = make_record()
     assert write_validation_record(tmp_path / "rec", r) == tmp_path / "rec.json"
@@ -999,7 +965,6 @@ def test_suffix_and_return_value(tmp_path):
     assert write_validation_record(tmp_path / "x.json", r) == tmp_path / "x.json"
 
 
-# R8
 def test_swapped_writer_arguments(tmp_path):
     r = make_record()
     with pytest.raises(TypeError, match="record"):
@@ -1009,7 +974,6 @@ def test_swapped_writer_arguments(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-# R9
 def test_foreign_format_refused(tmp_path):
     path = tmp_path / "model.json"
     path.write_text(json.dumps({"format": "gsim-junction-model", "version": 1}))
@@ -1020,7 +984,6 @@ def test_foreign_format_refused(tmp_path):
         ValidationRecord.from_dict({"version": 1})
 
 
-# R10
 @pytest.mark.parametrize("version", [2, 0, "1", True, 1.0, None])
 def test_other_versions_refused(tmp_path, version):
     _fails(tmp_path, lambda d: d.update(version=version), r"version", r"\b1\b")
@@ -1030,7 +993,6 @@ def test_missing_version_refused(tmp_path):
     _fails(tmp_path, lambda d: d.pop("version"), r"version")
 
 
-# R11
 def test_unknown_keys_refused(tmp_path):
     _fails(tmp_path, lambda d: d.update(extra=1), r"extra", "unknown")
     _fails(
@@ -1046,7 +1008,6 @@ def test_unknown_keys_refused(tmp_path):
     )
 
 
-# R12
 def test_missing_keys_refused_with_path(tmp_path):
     _fails(tmp_path, lambda d: d.pop("intended_use"), r"intended_use", "missing")
     _fails(
@@ -1100,7 +1061,6 @@ def test_minimal_document_loads_with_defaults():
     assert r.criteria[2].met is None
 
 
-# R13
 def test_tagged_union_on_load(tmp_path):
     _fails(
         tmp_path,
@@ -1157,7 +1117,6 @@ def test_tagged_union_on_load(tmp_path):
     )
 
 
-# R14
 def test_non_finite_values_refused(tmp_path):
     _fails(
         tmp_path,
@@ -1208,7 +1167,6 @@ def test_write_refuses_non_finite_arrays(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-# R15
 def test_derived_fields_checked_on_load(tmp_path):
     _fails(
         tmp_path,
@@ -1338,7 +1296,6 @@ def test_record_level_checks_rerun_on_load(tmp_path):
     )
 
 
-# R16
 def test_malformed_files(tmp_path):
     path = tmp_path / "junk.json"
     path.write_text("not json {", encoding="utf-8")
@@ -1364,7 +1321,6 @@ def test_failed_load_is_not_partial():
         ValidationRecord.from_dict(doc)
 
 
-# R36
 def test_types_survive_a_round_trip(tmp_path):
     r = make_record(
         solver=SolverInfo(
@@ -1413,7 +1369,6 @@ def test_range_axis_points_round_trip(tmp_path):
     assert loaded == r
 
 
-# R37
 def test_stored_gsim_version_is_kept(tmp_path):
     doc = _doc()
     doc["solver"]["gsim_version"] = "0.0.1"
@@ -1423,7 +1378,6 @@ def test_stored_gsim_version_is_kept(tmp_path):
     assert ValidationRecord.from_dict(doc).solver.gsim_version == "0.0.1"
 
 
-# R41
 def test_module_doctests_run():
     result = doctest.testmod(vr)
     assert result.failed == 0
@@ -1443,3 +1397,10 @@ def test_study_with_multi_dimensional_samples_round_trips(tmp_path):
     loaded = read_validation_record(write_validation_record(tmp_path / "r", r))
     assert loaded.convergence[0].study == study
     assert loaded.convergence[0].study.pointwise_step_change.shape == (3, 2, 3)
+
+
+def test_module_docstring_names_every_record_field():
+    doc = vr.__doc__ or ""
+    for f in dataclasses.fields(ValidationRecord):
+        assert f"``{f.name}``" in doc, f.name
+    assert "Reference.digest" in doc

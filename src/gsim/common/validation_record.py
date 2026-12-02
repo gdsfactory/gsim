@@ -1,4 +1,90 @@
-"""Validation record support: a content digest identifying a reference curve.
+"""A validation record: what one validation exercise showed, and on what evidence.
+
+A :class:`ValidationRecord` stores the account of one validation exercise in one
+file: the intended use, the acceptance criteria declared before comparing, the
+validated range, the reference data with its source and digest, the FSV
+comparisons and convergence studies, and the solver and its inputs. It is
+evidence for a credibility assessment, not the assessment. Import it by module
+path, ``from gsim.common.validation_record import ValidationRecord``; the names
+are not part of ``gsim.common``.
+
+What each field records:
+    The fields follow the model and simulation requirements ("M&S" numbers) of
+    NASA-STD-7009B (2024), *Standard for Models and Simulations*
+    (https://standards.nasa.gov/standard/nasa/nasa-std-7009). The paraphrases
+    below are gsim's own words; "STD" cites a clause number, a recommendation
+    rather than a requirement. Criticality and the credibility factors of the
+    standard are not recorded: scoring them is left to the reader.
+
+    - ``name``: a short identifier of the exercise (no requirement number).
+    - ``intended_use``: what the model computes, for which aspects of the
+      device, over which domain, and which decision it informs (M&S 40).
+    - ``quantities``: each compared or converged output with its unit and
+      definition, so a score is read on the scale it was computed on (M&S 40
+      for the expected results, M&S 46 for units and conventions).
+    - ``criteria``: the acceptance criteria, stated before the comparison, for
+      verification, validation and numerical uncertainty (M&S 43a to 43c).
+    - ``validated_range``: the input axes over which the comparisons hold, and
+      so the domain the validation does not reach beyond (M&S 18).
+    - ``not_validated``: what was left out on purpose, such as other gaps or
+      polarisations (STD 4.2.6d).
+    - ``references``: the data the model is compared against, its kind, source
+      and uncertainty, with ``None`` read as "not stated by the source"
+      (M&S 10 and 19).
+    - ``Reference.digest``: a content digest of the reference data as compared,
+      from :func:`reference_digest`, so the data itself stays with its owner
+      while a score can still be tied to it (M&S 45).
+    - ``comparisons``: the FSV result for each quantity and reference, with the
+      range axis it is taken over (M&S 17 and 18).
+    - ``convergence``: the convergence studies that back the numerical
+      uncertainty; an empty tuple reads as "numerical uncertainty not
+      characterised" (M&S 15 and 33).
+    - ``solver``: the solver name, its version, the gsim version, a digest of
+      the inputs and the run settings (STD 4.3.2b, M&S 24 and 25).
+    - ``assumptions``: assumptions and abstractions of the model, such as 2D
+      against 3D, the material model or the absorbing layer (M&S 11).
+    - caveats, the criteria not met, are listed by :attr:`ValidationRecord.caveats`
+      (M&S 32a).
+
+Outcomes, caveats and notes:
+    :attr:`ValidationRecord.outcomes` evaluates each criterion to one of
+    three statuses: ``"met"``, ``"not_met"`` or ``"not_evaluated"`` (no
+    matching evidence, or an asserted outcome left unstated). A limit is
+    inclusive: a value equal to it meets the criterion. When a criterion
+    matches several comparisons or studies, all of them must meet it. The
+    category (verification, validation or uncertainty) follows from the
+    evidence: an FSV criterion checked only against analytic references is
+    verification, any other FSV criterion is validation, a ``"converged"``
+    criterion is verification and an ``"uncertainty"`` criterion is
+    uncertainty. An :class:`AssertedCriterion` is the author's claim: the
+    record cannot recompute it, and its outcome is labelled ``asserted``.
+    :attr:`ValidationRecord.caveats` are the outcomes not ``"met"``;
+    :attr:`ValidationRecord.notes` list gaps that are not caveats. There is no
+    overall verdict and no warning is emitted: ``if record.caveats:`` is the
+    caller's gate.
+
+Solver version and inputs:
+    The record never looks a version up, because a local lookup can describe a
+    different install than the one that ran, so the caller passes what the run
+    reports. The recipe depends on the backend:
+
+    - Palace: ``results.json_data["palace.json"]["GitTag"]``, a release tag
+      locally and a commit hash on the cloud, recorded as is.
+    - FDTD and Meep (cloud): ``gdsfactoryplus.sim.get_job(job_id)``, then
+      ``getattr(job, "solver_version", None) or job.container_image``; the
+      ``getattr`` is for older SDK versions. An FDTD job id is
+      ``Simulation.job_id``.
+    - femwell, gfem, tcad and thermal (in process):
+      ``importlib.metadata.version("femwell")``, ``"gfem"``, ``"devsim"`` or
+      ``"scikit-fem"``, which does not import the backend.
+    - Input digest: ``gsim.hashing.compute_dir_digest(<input directory>)`` of
+      the bundle that was run, not ``compute_input_hash``, which is a cache key
+      that also depends on the job type and the gsim version.
+    - In-process backends write no bundle: put
+      ``gsim.common.config.component_digest(component)`` in
+      ``SolverInfo.settings["geometry_sha256"]`` instead.
+    - After a cloud cache hit the results, and so the version, are those of an
+      earlier job with identical inputs, not of a fresh run.
 
 Examples:
     Build a small record from synthetic data, write it, read it back and
