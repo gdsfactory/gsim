@@ -421,18 +421,6 @@ class TestMagnetostaticSim:
         assert result.valid, result.errors
         assert result.warnings == []
 
-    def test_the_recommended_airbox_is_quiet_for_the_ihp_validation_pair(
-        self, tmp_path: Path
-    ):
-        from tests._cloud_fixtures import make_magnetostatic_pair_sim
-
-        # 128.7 um with its marker layers, 68.7 um of meshed TopMetal2
-        sim = make_magnetostatic_pair_sim(tmp_path)
-        assert sim.component.xsize > 100
-        result = sim.validate_config()
-        assert result.valid, result.errors
-        assert result.warnings == []
-
     def test_a_conductor_without_a_source_is_warned_as_a_screen(self):
         sim = _loop_sim(island=True)
         sim.add_current_source("L", plus_port="P", minus_port="M")
@@ -530,9 +518,6 @@ class TestModePaths:
         assert sim.add_impedance_path("line", voltage=[[0.0, 0.5], [1.0, 0.5]]) == 1
         assert len(sim.mode_paths) == 2
         assert sim.mode_paths[0].voltage_path == [[0.0, 0.5], [1.0, 0.5]]
-
-    def test_no_path_means_no_postprocessing_block(self):
-        assert BoundaryModeSim().mode_postprocessing() == {}
 
     def test_layout_coordinates_are_refused(self):
         """Paths are (h, v) on the cross-section; nothing is projected."""

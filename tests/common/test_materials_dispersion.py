@@ -360,7 +360,7 @@ class TestMaterialsDB:
     def test_get_by_alias(self):
         props = get_material_properties("al")
         assert props is not None
-        assert props.conductivity is not None
+        assert props.conductivity == 3.77e7
 
     def test_case_insensitive(self):
         props = get_material_properties("ALUMINUM")

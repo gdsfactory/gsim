@@ -7,10 +7,6 @@ import sys
 import pytest
 
 
-def test_package_imports_without_femwell():
-    import gsim.femwell  # noqa: F401
-
-
 def test_require_femwell_names_the_extra(monkeypatch):
     from gsim.femwell.runtime import require_femwell
 

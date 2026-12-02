@@ -557,7 +557,8 @@ def pec_block_sim(tmp_path_factory):
     sim = DrivenSim()
     sim.set_output_dir(str(tmp_path / "palace-sim"))
     sim.set_geometry(component)
-    sim.set_stack(substrate_thickness=2.0, air_above=300.0)
+    sim.set_stack(substrate_thickness=2.0)
+    sim.set_airbox(margin_x=10, margin_y=10, z_above=20, z_below=2)
     sim.add_cpw_port("o1", layer="metal1", s_width=20, gap_width=15, length=5.0)
     sim.add_cpw_port("o2", layer="metal1", s_width=20, gap_width=15, length=5.0)
     sim.add_pec(gds_layer=PEC_LAYER, from_layer="metal1", to_layer="metal2")
@@ -566,10 +567,6 @@ def pec_block_sim(tmp_path_factory):
     return sim
 
 
-@pytest.mark.xfail(
-    reason="PEC block surfaces cause gmsh boolean pipeline crash",
-    strict=False,
-)
 class TestPECBlockMesh:
     """Test mesh generation with PEC blocks."""
 

@@ -1,13 +1,11 @@
 """Deprecation warnings preserve caller attribution and explicit-setting intent."""
 
-import os
-import subprocess
-import sys
 import warnings
 
 import pytest
 
 from gsim import fdtd
+from tests._helpers import run_script_with_default_warnings
 
 
 @pytest.mark.parametrize("mode", ["validation", "serialization"])
@@ -19,33 +17,24 @@ def test_domain_schema_keeps_public_fields(mode):
     )
 
 
-@pytest.mark.parametrize(
-    "statement",
-    [
+def test_explicit_clipping_warns_at_the_caller_under_default_filters(tmp_path):
+    script = tmp_path / "user_domain.py"
+    lines = [
+        "from gsim.fdtd import Domain, Simulation",
         "Domain(clip_geometry=True)",
         "domain = Domain(); domain(clip_geometry=False)",
         "domain = Domain(); domain.clip_geometry = True",
         'Simulation(domain={"clip_geometry": False})',
-    ],
-)
-def test_explicit_clipping_warns_at_the_caller_under_default_filters(statement):
-    environment = os.environ.copy()
-    environment.pop("PYTHONWARNINGS", None)
-    result = subprocess.run(  # noqa: S603 - fixed snippets from the parametrized test
-        [
-            sys.executable,
-            "-c",
-            "from gsim.fdtd import Domain, Simulation\n" + statement,
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=environment,
-    )
-    assert "<string>:2: DeprecationWarning: clip_geometry" in result.stderr
-    assert "0.12.0 or later" in result.stderr
-    assert "12 months" in result.stderr
-    assert "pydantic" not in result.stderr
+    ]
+    stderr = run_script_with_default_warnings(script, lines)
+    notices = [line for line in stderr.splitlines() if ": DeprecationWarning:" in line]
+    assert len(notices) == len(lines) - 1, stderr
+    for lineno, notice in enumerate(notices, start=2):
+        assert notice.startswith(
+            f"{script}:{lineno}: DeprecationWarning: clip_geometry"
+        )
+        assert "0.12.0 or later" in notice
+        assert "12 months" in notice
 
 
 def test_unset_switch_round_trips_without_warning():

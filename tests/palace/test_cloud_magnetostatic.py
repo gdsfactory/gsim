@@ -30,6 +30,11 @@ def test_magnetostatic_pair(
     tmp_path,
 ) -> None:
     sim = make_magnetostatic_pair_sim(tmp_path / "palace-sim")
+    # The marker makes the layout wider than the recommended airbox margin.
+    assert sim.component.xsize > 100
+    validation = sim.validate_config()
+    assert validation.valid, validation.errors
+    assert validation.warnings == []
     sim.set_solver(order=1)
     sim.mesh(**MESH, verbose=False)
     results = sim.run(parent_dir=tmp_path, verbose="quiet")

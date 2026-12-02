@@ -429,25 +429,27 @@ def sidecar_entries(name="gssg"):
     ]
 
 
-def saved_run(root, *, scales=(1.0, 2.0)):
-    """A run folder with one saved cycle per scale: the synthetic modes, scaled."""
+@pytest.fixture(scope="module")
+def saved_reference_run(tmp_path_factory):
+    """Two saved cycles with the same synthetic fields at different scales."""
+    root = tmp_path_factory.mktemp("terminal-reference")
     _, t_v, t_i, _ = line()
     fields2d = modes_from(t_v[F_MID], t_i[F_MID])
-    for cycle, scale in enumerate(scales, start=1):
+    for cycle, scale in enumerate((1.0, 2.0), start=1):
         by_index = {
             INDEX_OF_MODE[k + 1]: embed(scale * field.e_t, 0, normal=0.25)
             for k, field in enumerate(fields2d)
         }
         write_cycle(root, cycle, by_index, n=MESH_N)
     write_port_modes(root, sidecar_entries())
-    return fields2d
+    return root, fields2d
 
 
 class TestReferenceVoltages:
     def test_each_column_is_the_voltage_of_its_mode_in_ascending_mode_order(
-        self, tmp_path
+        self, saved_reference_run
     ):
-        fields2d = saved_run(tmp_path)
+        root, fields2d = saved_reference_run
         paths = terminal_ports.terminal_paths(GSSG, DOMAIN)
         expected = np.array(
             [
@@ -456,7 +458,7 @@ class TestReferenceVoltages:
             ]
         )
         refs = port_mode_reference_voltages(
-            tmp_path, GSSG, tmp_path, cycles=[1, 2], domain=DOMAIN
+            root, GSSG, root, cycles=[1, 2], domain=DOMAIN
         )
         assert len(refs) == 2
         np.testing.assert_allclose(refs[0], expected * 1e-6, rtol=1e-9, atol=1e-18)
@@ -465,23 +467,23 @@ class TestReferenceVoltages:
         )
 
     def test_entries_may_be_given_as_a_list_and_paths_instead_of_a_domain(
-        self, tmp_path
+        self, saved_reference_run
     ):
-        saved_run(tmp_path, scales=(1.0,))
+        root, _ = saved_reference_run
         paths = terminal_ports.terminal_paths(GSSG, DOMAIN)
         from_folder = port_mode_reference_voltages(
-            tmp_path, GSSG, tmp_path, cycles=[1], domain=DOMAIN
+            root, GSSG, root, cycles=[1], domain=DOMAIN
         )
         from_list = port_mode_reference_voltages(
-            tmp_path, GSSG, sidecar_entries(), cycles=[1], paths=paths
+            root, GSSG, sidecar_entries(), cycles=[1], paths=paths
         )
         np.testing.assert_array_equal(from_folder[0], from_list[0])
 
-    def test_they_feed_align_gauge_and_fix_its_gauge(self, tmp_path):
+    def test_they_feed_align_gauge_and_fix_its_gauge(self, saved_reference_run):
         """2D modes with a wrong phase and scale are fitted onto the saved voltages."""
-        fields2d = saved_run(tmp_path)
+        root, fields2d = saved_reference_run
         refs = port_mode_reference_voltages(
-            tmp_path, GSSG, tmp_path, cycles=[1, 2], domain=DOMAIN
+            root, GSSG, root, cycles=[1, 2], domain=DOMAIN
         )
         mats = port_terminal_matrices(fields2d, GSSG, domain=DOMAIN)
         rng = np.random.default_rng(3)
@@ -506,25 +508,24 @@ class TestReferenceVoltages:
         assert aligned.pilot == ()
 
     def test_the_sidecar_must_hold_one_entry_per_terminal(self, tmp_path):
-        saved_run(tmp_path, scales=(1.0,))
         with pytest.raises(ValueError, match="needs one saved mode per terminal"):
             port_mode_reference_voltages(
                 tmp_path, GSSG, sidecar_entries("other"), cycles=[1], domain=DOMAIN
             )
 
     def test_missing_inputs_are_reported(self, tmp_path):
-        saved_run(tmp_path, scales=(1.0,))
+        entries = sidecar_entries()
         with pytest.raises(ValueError, match=r"domain= .* or paths="):
-            port_mode_reference_voltages(tmp_path, GSSG, tmp_path, cycles=[1])
+            port_mode_reference_voltages(tmp_path, GSSG, entries, cycles=[1])
         with pytest.raises(ValueError, match="cycles is empty"):
             port_mode_reference_voltages(
-                tmp_path, GSSG, tmp_path, cycles=[], domain=DOMAIN
+                tmp_path, GSSG, entries, cycles=[], domain=DOMAIN
             )
         with pytest.raises(ValueError, match="No voltage path"):
             port_mode_reference_voltages(
                 tmp_path,
                 GSSG,
-                tmp_path,
+                entries,
                 cycles=[1],
                 paths={"G1": [(0.1, 0.4), (0.2, 0.4)]},
             )

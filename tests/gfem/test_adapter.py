@@ -6,7 +6,6 @@ when it is missing.
 
 from __future__ import annotations
 
-import subprocess
 import sys
 import types
 from pathlib import Path
@@ -228,11 +227,6 @@ def conductivity_mesh(tmp_path_factory) -> Path:
 # --- missing runtime ---------------------------------------------------------------
 
 
-def test_package_imports_without_gfem(monkeypatch):
-    monkeypatch.setitem(sys.modules, "gfem", None)
-    import gsim.gfem  # noqa: F401
-
-
 def test_require_gfem_names_the_extra(monkeypatch):
     from gsim.gfem.runtime import require_gfem
 
@@ -257,22 +251,6 @@ def test_solve_path_raises_without_gfem(monkeypatch, tmp_path):
         adapter.solve_line(tmp_path / "missing.msh", _stack(), frequency_hz=1e9)
 
 
-def test_importing_the_package_does_not_import_gfem_or_jax():
-    code = (
-        "import sys\n"
-        "import gsim\n"
-        "watched = ('gfem', 'ngsolve', 'jax')\n"
-        "before = {m for m in watched if m in sys.modules}\n"
-        "import gsim.gfem\n"
-        "after = {m for m in watched if m in sys.modules}\n"
-        "print(sorted(after - before))\n"
-    )
-    done = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True
-    )
-    assert done.stdout.strip() == "[]"
-
-
 def test_gfem_extra_declared_in_packaging():
     from importlib import metadata
 
@@ -281,8 +259,6 @@ def test_gfem_extra_declared_in_packaging():
     except metadata.PackageNotFoundError:
         pytest.skip("gsim not installed as a distribution")
     gfem_requirements = [r for r in requires if "gfem" in r and "extra" in r]
-    if not gfem_requirements:
-        pytest.skip("installed gsim metadata predates the gfem extra: re-run uv sync")
     assert any("gfem>=0.2.0" in r.replace(" ", "") for r in gfem_requirements)
 
 

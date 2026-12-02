@@ -14,6 +14,25 @@ saved configurations, generated solver inputs, and published notebooks are user-
 - Add regression tests for consequential fixes. Assert public results or generated artifacts, including relevant
   boundary and failure cases.
 
+## Writing tests
+
+Follow the testing guidance from Software Engineering at Google for new and existing tests.
+[Testing Overview](https://abseil.io/resources/swe-book/html/ch11.html),
+[Unit Testing](https://abseil.io/resources/swe-book/html/ch12.html), and
+[Test Doubles](https://abseil.io/resources/swe-book/html/ch13.html).
+
+- Name the behavior the test protects. Exercise a public entry point and assert a result, documented error, or solver
+  artifact that would change if that behavior broke. Choose input cases that exercise distinct behaviors and boundaries.
+- Use the smallest fixture that can expose the regression. Test configuration and result math with known inputs. Use
+  a small real mesh to verify topology, tags, or geometry. Use a minimal real solve to verify physics against an analytic
+  result or an independent reference, with a tolerance justified by the numerical method.
+- Keep tests deterministic and independent. Use real local dependencies where practical. Fake external services and
+  other boundaries when the test concerns the behavior on this side of the boundary. Share expensive read-only
+  artifacts when cases need the same setup, and isolate mutable state in each test.
+- Consolidate repeated setup and remove tests whose assertions are already covered by the same behavior and conditions.
+  Keep assertions that protect distinct defaults, compatibility paths, error cases, and solver inputs. Check pytest
+  durations when a fixture creates meshes, runs solves, or launches subprocesses.
+
 ## Public repository content
 
 - Treat code, documentation, notebooks, test data, issues, PR descriptions, and review comments as public.

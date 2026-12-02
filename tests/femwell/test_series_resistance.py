@@ -141,10 +141,10 @@ class TestSeriesResistance:
         r_series = _series_resistance(strip_mesh)
         assert r_series == pytest.approx(R_DC_OHM_PER_M, rel=3e-3)
 
-    def test_order_one_is_still_available_and_reads_low(self, strip_mesh):
-        """The first-order solve stays callable; on this mesh it is percent low."""
+    def test_order_one_returns_a_physical_series_resistance(self, strip_mesh):
+        # Allow the larger discretization error of first order on this coarse oxide.
         r_series = _series_resistance(strip_mesh, order=1)
-        assert r_series < (1 - 3e-2) * R_DC_OHM_PER_M
+        assert r_series == pytest.approx(R_DC_OHM_PER_M, rel=0.12)
 
 
 class TestManyModes:

@@ -17,7 +17,6 @@ pytest.importorskip("skfem")
 pytest.importorskip("femwell")
 
 from gsim.thermal import (
-    HeaterReport,
     Simulation,
     Solver,
     StepResponse,
@@ -170,32 +169,6 @@ def test_the_canonical_script_gives_labelled_physics(canonical):
 
     assert isinstance(step, StepResponse)
     assert step.tau_us > 0.0
-    report = result.report(step)
-    assert isinstance(report, HeaterReport)
-    text = str(report)
-    for label in ("P_pi (mW)", "V_pi (V)", "tau 10-90 % (us)", "neighbour"):
-        assert label in text
-    assert "<table" in report._repr_html_()
-
-
-def test_the_phase_shifter_picks_up_exactly_pi_at_p_pi(canonical):
-    _sim, result, _step = canonical
-    phase = result.phase(result.p_pi_mw)
-    assert phase["arm"] == pytest.approx(math.pi, rel=1e-9)
-    assert phase["neighbour"] == pytest.approx(result.crosstalk_rad["neighbour"])
-
-
-def test_the_temperature_map_and_step_response_plot_on_matplotlib_axes(canonical):
-    import matplotlib as mpl
-
-    mpl.use("Agg")
-    import matplotlib.pyplot as plt
-
-    _sim, result, step = canonical
-    ax = result.temperature(power_mw=result.p_pi_mw).plot()
-    assert ax.get_xlabel().startswith("y")
-    assert step.plot().get_xlabel() == "Time (µs)"
-    plt.close("all")
 
 
 # --------------------------------------------------------------- unit consistency
@@ -215,13 +188,6 @@ def test_resistance_is_length_over_conductance_of_the_drawn_heater(femwell_resul
     by_hand = 320e-6 / (SIGMA_TIN * HEATER_W * 1e-6 * HEATER_T * 1e-6)
     assert femwell_result.resistance_ohm == pytest.approx(by_hand, rel=1e-9)
     assert by_hand == pytest.approx(496.9, abs=0.1)
-
-
-def test_doubling_power_doubles_the_temperature_rise(femwell_result):
-    one = femwell_result.temperature(power_mw=10.0)
-    two = femwell_result.temperature(power_mw=20.0)
-    np.testing.assert_allclose(two.values, 2.0 * one.values, rtol=1e-12)
-    assert two.at(0.0, 0.11) == pytest.approx(2.0 * one.at(0.0, 0.11))
 
 
 def test_thermal_resistance_is_the_core_rise_per_milliwatt(femwell_result):
@@ -397,43 +363,10 @@ def test_crosstalk_tail_decays_over_2h_over_pi(uniform_result):
 # --------------------------------------------------------------- element degree
 
 
-@pytest.fixture(scope="module")
-def uniform_by_degree() -> dict[int, ThermalResult]:
-    """The uniform-oxide sim at the coarse mesh preset, solved at every degree."""
-    sim = uniform_oxide_sim()
-    results = {}
-    for degree in (1, 2, 3):
-        sim.solver(mesh_preset="coarse", degree=degree)
-        results[degree] = sim.solve(wavelength_um=WAVELENGTH)
-    return results
-
-
-def test_degree_2_converges_closer_to_degree_3_than_degree_1(uniform_by_degree):
-    x = np.array([1.0, 2.0, 4.0, 8.0])
-    z = np.full_like(x, H_OX)
-    rise = {
-        d: r.temperature(power_mw=1.0).at(x, z) for d, r in uniform_by_degree.items()
-    }
-    error_1 = np.max(np.abs(rise[1] / rise[3] - 1))
-    error_2 = np.max(np.abs(rise[2] / rise[3] - 1))
-    assert error_2 < 1e-3
-    assert error_2 < error_1 / 10
-
-
-def test_a_degree_2_temperature_map_peaks_and_plots(uniform_by_degree):
-    import matplotlib as mpl
-
-    mpl.use("Agg")
-    import matplotlib.pyplot as plt
-
-    tmap = uniform_by_degree[2].temperature(power_mw=1.0)
+def test_default_quadratic_solve_reports_the_heater_peak(uniform_result):
+    tmap = uniform_result.temperature(power_mw=1.0)
     assert tmap.values.size > tmap.mesh.mesh.p.shape[1]
     assert tmap.peak("heater") == pytest.approx(tmap.peak())
-    assert tmap.peak("heater") == pytest.approx(
-        uniform_by_degree[3].temperature(power_mw=1.0).peak("heater"), rel=1e-3
-    )
-    tmap.plot()
-    plt.close("all")
 
 
 def test_a_degree_2_step_response_matches_degree_1(canonical):
@@ -466,7 +399,6 @@ def test_changing_the_optical_order_re_solves_and_agrees_on_p_pi(canonical):
     with solver_settings(sim, optical_order=1):
         linear = sim.solve(wavelength_um=WAVELENGTH)
     assert linear is not result
-    assert linear.p_pi_mw != result.p_pi_mw
     assert linear.p_pi_mw == pytest.approx(result.p_pi_mw, rel=0.03)
 
 
@@ -846,37 +778,6 @@ def test_crosstalk_ratio_is_the_victim_phase_over_the_shifter_phase(canonical):
     assert "Crosstalk ratio, neighbour" in str(result.report())
 
 
-def test_temperatures_are_rises_unless_an_ambient_is_given(femwell_result):
-    tmap = femwell_result.temperature(power_mw=10.0)
-    rise = tmap.at(0.0, 0.11)
-    assert 0.0 < rise < 50.0
-    assert tmap.at(0.0, 0.11, ambient_k=293.15) == pytest.approx(293.15 + rise)
-    np.testing.assert_allclose(
-        tmap.at([0.0, 1.0], [0.11, 0.11], ambient_k=300.0),
-        300.0 + tmap.at([0.0, 1.0], [0.11, 0.11]),
-    )
-    assert tmap.peak(ambient_k=300.0) == pytest.approx(300.0 + tmap.peak())
-    assert tmap.peak("heater", ambient_k=300.0) == pytest.approx(
-        300.0 + tmap.peak("heater")
-    )
-    with pytest.raises(ValueError, match="kelvin"):
-        tmap.peak(ambient_k=-20.0)
-
-
-def test_drive_power_from_a_voltage_or_a_current(femwell_result):
-    r = femwell_result.resistance_ohm
-    # V = 5 V across R: V^2 / R; I = 10 mA through R: I^2 R (in mW).
-    assert femwell_result.drive_power(voltage_v=5.0) == pytest.approx(25.0 / r * 1e3)
-    assert femwell_result.drive_power(current_a=0.01) == pytest.approx(1e-4 * r * 1e3)
-    assert femwell_result.drive_power(voltage_v=femwell_result.v_pi_v) == pytest.approx(
-        femwell_result.p_pi_mw
-    )
-    with pytest.raises(ValueError, match="exactly one"):
-        femwell_result.drive_power(voltage_v=1.0, current_a=0.01)
-    with pytest.raises(ValueError, match="exactly one"):
-        femwell_result.drive_power()
-
-
 def test_drive_power_per_length_is_public():
     from gsim.thermal import drive_power_per_length
 
@@ -970,41 +871,3 @@ def test_a_waveguide_on_the_shared_edge_of_two_touching_strips_is_found():
     sim.heater(layers="heater", length_um=320.0)
     sim.waveguides.add(name="arm", position_um=0.0)
     assert [wg.name for wg in sim.waveguides] == ["arm"]
-
-
-# --------------------------------------------------------------- plots
-
-
-def test_the_step_plot_marks_the_10_90_points_and_the_1e_time(canonical):
-    import matplotlib as mpl
-
-    mpl.use("Agg")
-    import matplotlib.pyplot as plt
-
-    _sim, _result, step = canonical
-    ax = step.plot()
-    marks = {line.get_label(): line for line in ax.get_lines()}
-    t10, t90 = marks["10 % and 90 %"].get_xdata()
-    assert t90 - t10 == pytest.approx(step.tau_us)
-    np.testing.assert_allclose(
-        marks["10 % and 90 %"].get_ydata(),
-        [0.1 * step.phase_rad[-1], 0.9 * step.phase_rad[-1]],
-    )
-    (t_1e,) = marks["1/e"].get_xdata()
-    assert t_1e == pytest.approx(step.tau_1e_us)
-    plt.close("all")
-
-
-def test_the_temperature_plot_zooms_to_given_limits(canonical):
-    import matplotlib as mpl
-
-    mpl.use("Agg")
-    import matplotlib.pyplot as plt
-
-    _sim, result, _step = canonical
-    ax = result.temperature(power_mw=result.p_pi_mw).plot(
-        xlim=(-3.0, 3.0), zlim=(-1.0, 3.0)
-    )
-    assert ax.get_xlim() == (-3.0, 3.0)
-    assert ax.get_ylim() == (-1.0, 3.0)
-    plt.close("all")

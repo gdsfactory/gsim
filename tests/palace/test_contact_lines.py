@@ -9,7 +9,6 @@ carrying the declared name, so DEVSIM's ``add_gmsh_contact`` and
 from __future__ import annotations
 
 import meshio
-import numpy as np
 import pytest
 from pydantic import ValidationError
 
@@ -18,17 +17,12 @@ from gsim.palace.models import ContactSpec, InterfaceSpec
 from tests._helpers import draw_pn_rib
 
 
-def _build_pn_device():
-    """Rib with adjacent P/N doped regions (touching halves)."""
-    return draw_pn_rib()
-
-
 def _make_sim(tmp_path, contacts, interfaces=()):
-    comp, stack = _build_pn_device()
+    comp, stack = draw_pn_rib(center_y=-5.0, slab_width=4.0)
     sim = BoundaryModeSim()
     sim.set_output_dir(str(tmp_path))
     sim.set_stack(stack)
-    sim.set_airbox(margin_x=3.0, margin_y=3.0, z_above=2.0, z_below=2.0)
+    sim.set_airbox(margin_x=1.0, margin_y=1.0, z_above=2.0, z_below=2.0)
     sim.set_geometry(comp)
     sim.set_cross_section("x=0")
     sim.set_boundary_mode(freq=50e9, num_modes=1)
@@ -36,8 +30,17 @@ def _make_sim(tmp_path, contacts, interfaces=()):
         sim.add_contact(**contact)
     for interface in interfaces:
         sim.add_interface(**interface)
-    sim.mesh(preset="coarse", refined_mesh_size=0.05, max_mesh_size=40.0, verbose=False)
+    sim.mesh(preset="coarse", refined_mesh_size=0.12, max_mesh_size=3.0, verbose=False)
     return sim
+
+
+def _assert_mesh_line_groups(sim, names):
+    mesh = meshio.read(sim.mesh_path)
+    line_tags = mesh.get_cell_data("gmsh:physical", "line")
+    for name in names:
+        tag, dimension = mesh.field_data[name]
+        assert dimension == 1, name
+        assert (line_tags == tag).any(), name
 
 
 class TestContactSpecModel:
@@ -78,8 +81,7 @@ class TestInterfaceLineGroups:
         assert set(groups["contact_lines"]) == {"anode", "cathode"}
         assert set(groups["interface_lines"]) == {"junction"}
         assert groups["interface_lines"]["junction"]["tags"]
-        field_data = meshio.read(sim.mesh_path).field_data
-        assert int(np.asarray(field_data["junction"])[1]) == 1
+        _assert_mesh_line_groups(sim, ("anode", "cathode", "junction"))
 
     def test_a_nontouching_interface_raises(self, tmp_path):
         with pytest.raises(ValueError, match=r"Interface 'far'.*do not touch"):
@@ -100,34 +102,7 @@ class TestContactLineGroups:
         assert "anode" in contact_lines
         assert contact_lines["anode"]["tags"]
 
-        mesh = meshio.read(sim.mesh_path)
-        field_data = mesh.field_data
-        assert "anode" in field_data
-        dim = int(np.asarray(field_data["anode"])[1])
-        assert dim == 1
-        # Lines with that physical tag actually exist in the mesh.
-        tag = int(np.asarray(field_data["anode"])[0])
-        line_tags = np.concatenate(
-            [
-                arr
-                for cell_block, arr in zip(
-                    mesh.cells, mesh.cell_data["gmsh:physical"], strict=True
-                )
-                if cell_block.type == "line"
-            ]
-        )
-        assert (line_tags == tag).sum() > 0
-
-    def test_multiple_contacts(self, tmp_path):
-        sim = _make_sim(
-            tmp_path,
-            [
-                {"name": "anode", "layer_a": "p_rib", "layer_b": "sio2"},
-                {"name": "cathode", "layer_a": "n_rib", "layer_b": "sio2"},
-            ],
-        )
-        contact_lines = sim.mesh_groups["contact_lines"]
-        assert {"anode", "cathode"} <= set(contact_lines)
+        _assert_mesh_line_groups(sim, ("anode",))
 
     def test_nontouching_pair_raises(self, tmp_path):
         with pytest.raises(ValueError, match="anode"):

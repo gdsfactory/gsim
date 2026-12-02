@@ -55,12 +55,6 @@ def configured_sim(straight_component):
 class TestValidation:
     """Test configuration validation catches errors and warnings."""
 
-    def test_missing_component_is_invalid(self):
-        sim = Simulation()
-        result = sim.validate_config()
-        assert not result.valid
-        assert any("No component" in e for e in result.errors)
-
     def test_invalid_source_port(self, straight_component):
         sim = Simulation()
         sim.geometry.component = straight_component

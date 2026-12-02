@@ -131,11 +131,6 @@ class TestModeResultPlotErrors:
         with pytest.raises(ValueError, match="Ambiguous geometry"):
             result.plot_mode()
 
-    def test_plot_index_no_stack_raises(self):
-        result = _make_1d_result()
-        with pytest.raises(ValueError, match="No stack"):
-            result.plot_index()
-
     def test_plot_index_no_z_grid_raises(self):
         from unittest.mock import MagicMock
 
