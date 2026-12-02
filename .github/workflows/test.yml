@@ -31,7 +31,7 @@ jobs:
     - name: Create environment
       run: uv sync --dev --all-extras
     - name: Run tests
-      run: uv run pytest -n auto --maxprocesses=4 --dist=loadfile --durations=30 --durations-min=0.25 -rsxX
+      run: uv run pytest -n logical --maxprocesses=4 --dist=loadfile --durations=30 --durations-min=0.25 -rsxX
     - name: Run RF calibration tests
       env:
         UV_PROJECT_ENVIRONMENT: .venv-rf-analysis
@@ -56,7 +56,7 @@ jobs:
       run: uv sync --dev --all-extras
     - name: Run tests with coverage
       env:
-        PYTEST_ADDOPTS: -n auto --maxprocesses=4 --dist=loadfile
+        PYTEST_ADDOPTS: -n logical --maxprocesses=4 --dist=loadfile
       run: just cov
     - name: Run RF calibration tests with coverage
       env:
