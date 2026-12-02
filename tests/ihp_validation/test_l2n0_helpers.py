@@ -73,6 +73,19 @@ def test_component_and_stack_have_the_benchmark_ports_and_layers() -> None:
     }
 
 
+def test_loading_a_variant_keeps_the_earlier_layout_intact() -> None:
+    pytest.importorskip("ihp")
+    first = ihp_l2n0.load_benchmark_component(ground_pad_um=10.0)
+    original_bounds = first.dbbox()
+
+    second = ihp_l2n0.load_benchmark_component(ground_pad_um=25.0)
+
+    assert first.dbbox() == original_bounds
+    assert second.xsize - first.xsize == pytest.approx(30.0)
+    assert [port.name for port in first.ports] == ["P1", "P2"]
+    assert [port.name for port in second.ports] == ["P1", "P2"]
+
+
 def test_openems_edge_variant_uses_gap_ports_and_ground_pillar(tmp_path) -> None:
     pytest.importorskip("ihp")
     sim = ihp_l2n0.make_simulation(tmp_path, port_variant="openems_edge")

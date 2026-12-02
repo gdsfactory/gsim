@@ -50,8 +50,7 @@ def load_benchmark_component(
     import ihp
 
     ihp.PDK.activate()
-    gf.clear_cache()
-    component = gf.import_gds(LAYOUT)
+    component = gf.import_gds(LAYOUT, rename_duplicated_cells=True)
     # SUBGND is an explicit reference plane, not a process layer in the GDS.
     bbox = component.dbbox()
     pad = float(ground_pad_um)
