@@ -818,16 +818,6 @@ def test_an_optical_override_skips_an_invalid_stack_entry_like_the_rest():
     assert 15.0 < result.p_pi_mw < 30.0
 
 
-def test_a_material_override_replaces_one_spelled_in_another_case():
-    sim = Simulation()
-    sim.materials["TiN"] = {"conductivity": 1e6}
-    sim.materials["tin"] = {"thermal_conductivity": 20.0}
-    assert list(sim.materials.overrides) == ["tin"]
-    assert sim.materials["TIN"].properties() == {"thermal_conductivity": 20.0}
-    with pytest.raises(ValueError, match="several spellings"):
-        sim.materials(overrides={"TiN": {}, "tin": {}})
-
-
 def test_a_setup_change_warns_again_about_a_material_without_dn_dt():
     sim = femwell_sim()
     stack_of(sim).dielectrics[2]["material"] = "clad_ox"

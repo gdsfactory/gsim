@@ -19,6 +19,19 @@ from gsim.common.stack.materials import (
 from gsim.common.stack.overlays import load_overlay, merge_overlay
 from gsim.palace.mesh.config_generator import generate_palace_config
 from gsim.palace.models import BoundaryModeConfig
+from gsim.thermal.api import Materials
+
+
+def test_thermal_overrides_keep_two_exact_keys():
+    overrides = Materials()
+    overrides["TiN"] = {"conductivity": 1e6}
+    overrides["tin"] = {"thermal_conductivity": 20.0}
+    assert overrides["TiN"].properties() == {"conductivity": 1e6}
+    assert overrides["tin"].properties() == {"thermal_conductivity": 20.0}
+    with pytest.raises(KeyError, match="TIN"):
+        overrides["TIN"]
+    del overrides["TiN"]
+    assert list(overrides.overrides) == ["tin"]
 
 
 class TestThermalFields:
@@ -129,6 +142,21 @@ class TestThermalPropertiesHelper:
         )
         assert props.electrical_conductivity == pytest.approx(1e6)
         assert props.thermal_conductivity == pytest.approx(28.0)
+
+    def test_override_for_a_distinct_material_does_not_change_this_one(self):
+        stack = _stack_with(
+            {
+                "Polymer": {"thermal_conductivity": 1.0},
+                "polymer": {"thermal_conductivity": 2.0},
+            }
+        )
+        overrides = {"Polymer": {"thermal_conductivity": 3.0}}
+        assert (
+            thermal_properties("Polymer", stack, overrides).thermal_conductivity == 3.0
+        )
+        assert (
+            thermal_properties("polymer", stack, overrides).thermal_conductivity == 2.0
+        )
 
     def test_a_record_can_be_given_directly(self):
         props = thermal_properties(MaterialProperties(thermal_conductivity=3.0))

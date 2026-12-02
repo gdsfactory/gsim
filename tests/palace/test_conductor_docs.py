@@ -215,6 +215,33 @@ def test_a_covering_bulk_region_of_the_same_material_hides_the_layer(
     assert _detect_shaped_dielectric_layers(drawn, stack) == set()
 
 
+def test_case_distinct_bulk_material_keeps_drawn_dielectric():
+    from types import SimpleNamespace
+
+    from gsim.common.stack import Layer, LayerStack
+    from gsim.palace.mesh.geometry import _detect_shaped_dielectric_layers
+
+    layer = Layer(
+        name="core",
+        gds_layer=(1, 0),
+        zmin=0.0,
+        zmax=0.2,
+        thickness=0.2,
+        material="Polymer",
+        layer_type="dielectric",
+    )
+    stack = LayerStack(
+        layers={"core": layer},
+        materials={
+            "Polymer": {"permittivity": 4.0},
+            "polymer": {"permittivity": 2.0},
+        },
+        dielectrics=[{"material": "polymer", "zmin": 0.0, "zmax": 0.2}],
+    )
+    drawn = SimpleNamespace(polygons=[(1, [])])
+    assert _detect_shaped_dielectric_layers(drawn, stack) == {"core"}
+
+
 # ---------------------------------------------------------------------------
 # The page itself
 # ---------------------------------------------------------------------------

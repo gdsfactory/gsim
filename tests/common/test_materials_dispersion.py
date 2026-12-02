@@ -362,8 +362,9 @@ class TestMaterialsDB:
         assert props is not None
         assert props.conductivity == 3.77e7
 
-    def test_case_insensitive(self):
-        props = get_material_properties("ALUMINUM")
+    def test_legacy_case_spelling_warns(self):
+        with pytest.warns(DeprecationWarning, match="Use the exact name 'aluminum'"):
+            props = get_material_properties("ALUMINUM")
         assert props is not None
         assert props.conductivity is not None
 
@@ -521,7 +522,8 @@ class TestResolveMaterialAtWavelengthCaseInsensitive:
         overrides = {
             "  SiO2  ": MaterialProperties(permittivity=3.8),
         }
-        resolved = resolve_material_at_wavelength("SiO2", 1.55, overrides=overrides)
+        with pytest.warns(DeprecationWarning, match="case or whitespace"):
+            resolved = resolve_material_at_wavelength("SiO2", 1.55, overrides=overrides)
         assert resolved is not None
         assert resolved.permittivity == 3.8
 

@@ -130,13 +130,20 @@ class TestMergeOverlay:
         merge_overlay(overlay)
         assert len(MATERIALS_DB) == original_count
 
-    def test_merge_case_insensitive_override(self):
-        """merge_overlay matches overlay keys case-insensitively to base."""
+    def test_merge_override_by_declared_alias(self):
         overlay = {
             "sio2": MaterialProperties(permittivity=3.8),
         }
         merged = merge_overlay(overlay)
         assert merged["SiO2"].permittivity == 3.8
+
+    def test_merge_keeps_case_distinct_materials(self):
+        merged = merge_overlay(
+            {"polymer": MaterialProperties(permittivity=4.0)},
+            base={"Polymer": MaterialProperties(permittivity=3.0)},
+        )
+        assert merged["Polymer"].permittivity == 3.0
+        assert merged["polymer"].permittivity == 4.0
 
     def test_merge_case_insensitive_preserves_base(self):
         """Case-insensitive merge preserves non-overlaid base materials."""

@@ -869,7 +869,7 @@ def _stack_bottom(stack: LayerStack) -> float:
     zs = [
         float(d["zmin"])
         for d in stack.dielectrics
-        if str(d.get("material", "")).lower() != "air"
+        if d.get("material") not in {"Air", "air"}
         and float(d["zmax"]) > float(d["zmin"])
     ]
     if not zs:
@@ -877,19 +877,14 @@ def _stack_bottom(stack: LayerStack) -> float:
     return min(zs) if zs else 0.0
 
 
-_OXIDE_NAMES = {"sio2", "oxide", "box", "buried_oxide", "si3n4", "nitride"}
+_OXIDE_NAMES = {"SiO2", "Si3N4", "box", "buried_oxide"}
 
 
 def _is_oxide_like(material: str) -> bool:
     """Return True if *material* looks like an oxide/nitride dielectric."""
-    m = material.strip().lower()
-    if m in _OXIDE_NAMES:
-        return True
-    # Also check via MATERIAL_ALIASES resolution
     from gsim.common.stack.materials import MATERIAL_ALIASES
 
-    canonical = MATERIAL_ALIASES.get(m, m)
-    return canonical.lower() in {"sio2", "si3n4"}
+    return MATERIAL_ALIASES.get(material, material) in _OXIDE_NAMES
 
 
 def extract_from_pdk(

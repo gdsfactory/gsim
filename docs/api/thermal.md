@@ -100,8 +100,8 @@ given power.
   its edge is too strong). The default extent stops at a layer above or below the core whose index is at least the
   core's, such as the silicon substrate under a thin BOX: a Mode solve that included it would find that layer's
   Mode. A Mode that still reaches that edge leaks into the layer, which the model ignores, and the warning says so.
-- `materials`: per-run overrides, `sim.materials["tin"] = {"conductivity": 1.6e6}`, keyed on the material name
-  (case-insensitive). The fields are `thermal_conductivity`, `specific_heat`, `mass_density`, `dn_dT`, `conductivity`
+- `materials`: per-run overrides, `sim.materials["tin"] = {"conductivity": 1.6e6}`, keyed on the exact material name.
+  The fields are `thermal_conductivity`, `specific_heat`, `mass_density`, `dn_dT`, `conductivity`
   (electrical), `permittivity` and `loss_tangent`.
 - `boundary(...)`: `top` and `sides`, `"adiabatic"` (default) or `"convective"`; `heat_transfer_coefficient_w_per_m2k` (10).
 - `solver(...)`: `mesh_preset`, `refined_mesh_size_um`, `max_mesh_size_um`, `region_mesh_size_um`, `degree`,

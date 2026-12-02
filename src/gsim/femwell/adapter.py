@@ -67,7 +67,9 @@ from gsim.common.modes import z0_voltage_current as common_z0_vi
 from gsim.common.stack.materials import (
     MaterialProperties,
     ResolvedMaterial,
-    _normalize_material_keys,
+    _get_material_entry,
+    _resolve_material_overrides,
+    _stack_material_names,
     region_material_map,
     resolve_stack_material,
 )
@@ -155,11 +157,9 @@ def epsilon_by_region(
         wavelength_um: Target vacuum wavelength in um (optical).
         frequency_hz: Target frequency in Hz (RF). Exactly one of
             ``wavelength_um`` / ``frequency_hz`` must be given.
-        overrides: Optional material-property overrides by material name.
-            Names match the stack's materials ignoring case; if two
-            overrides differ only in case the last one wins. A name that
-            matches no region's material warns once, listing the names
-            in use.
+        overrides: Optional material-property overrides by exact material
+            name or declared alias. An unmatched name warns, listing the
+            names in use.
 
     Returns:
         ``{region_name: complex_relative_permittivity}`` for every dim-2
@@ -183,35 +183,19 @@ def epsilon_by_region(
 
     materials = region_material_map(stack, regions)
 
-    # Material names match ignoring case and surrounding whitespace, as in the
-    # Palace and meep paths: an override spelled "aluminum" reaches a stack
-    # material named "Aluminum". Two overrides differing only in case: the
-    # last one wins (with a warning); an override naming no region material
-    # warns once, listing the names in use.
-    overrides_by_name = _normalize_material_keys(
-        dict(overrides or {}),
-        used_names=set(materials.values()),
-        label="overrides",
+    used_names = set(materials.values())
+    stack_materials = stack.materials or {}
+    overrides_by_name = _resolve_material_overrides(
+        overrides or {}, used_names, declared_names=_stack_material_names(stack)
     )
-    stack_materials = dict(stack.materials or {})
-    stack_by_name = {
-        str(name).lower().strip(): entry for name, entry in stack_materials.items()
-    }
 
     result: dict[str, complex] = {}
     for region in regions:
         material = materials[region]
-        key = material.lower().strip()
-        # Precedence: override > exact stack key > case-folded stack key. The
-        # exact key comes first so that stack entries differing only in case
-        # keep their own values (as Palace's _lookup_material does). Explicit
-        # membership tests, since an entry may be falsy.
-        if key in overrides_by_name:
-            entry = overrides_by_name[key]
-        elif material in stack_materials:
-            entry = stack_materials[material]
+        if material in overrides_by_name:
+            entry = overrides_by_name[material]
         else:
-            entry = stack_by_name.get(key)
+            entry = _get_material_entry(stack_materials, material, reserved=used_names)
         resolved = resolve_stack_material(material, entry, wavelength)
         if resolved is None:
             raise ValueError(
