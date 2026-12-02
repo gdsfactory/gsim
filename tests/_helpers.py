@@ -2,11 +2,29 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from numpy.typing import ArrayLike, NDArray
+
+
+def run_script_with_default_warnings(script: Path, lines: list[str]) -> str:
+    """Run a user script with Python's default warning filters and return stderr."""
+    script.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    environment = dict(os.environ, PYTHONPATH=str(Path(__file__).parents[1] / "src"))
+    environment.pop("PYTHONWARNINGS", None)
+    return subprocess.run(  # noqa: S603 - fixed interpreter and local test code.
+        [sys.executable, str(script)],
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stderr
 
 
 def skip_without_devsim() -> None:
@@ -78,6 +96,7 @@ def draw_pn_rib(
     *,
     center_y: float = -20.0,
     rib_width: float = 0.4,
+    slab_width: float = 100.0,
     zmax: float = 0.22,
     sigma_s_per_m: float = 1.6e3,
 ):
@@ -99,7 +118,7 @@ def draw_pn_rib(
     gf.gpdk.PDK.activate()
     comp = gf.Component()
     draw_rectangle(comp, (1, 0), width=10.0, height=rib_width, x0=-5.0, y=center_y)
-    draw_rectangle(comp, (3, 0), width=10.0, height=100.0, x0=-5.0, y=-5.0)
+    draw_rectangle(comp, (3, 0), width=10.0, height=slab_width, x0=-5.0, y=-5.0)
 
     halves = {
         "n_rib": ((20, 0), (center_y - rib_width / 2, center_y)),

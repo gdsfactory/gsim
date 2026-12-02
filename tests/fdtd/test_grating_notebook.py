@@ -99,6 +99,9 @@ def test_grating_notebook_launches_guided_mode_and_captures_fiber_fields(tmp_pat
     simulation = namespace["simulation"]
     assert isinstance(simulation, fdtd.Simulation)
     assert isinstance(simulation.source, fdtd.PortSource)
+    # Export at a coarse tetrahedron size for the artifact checks. The FDTD
+    # grid spacing and the notebook's geometry tolerance are independent of it.
+    simulation.geometry.mesh_size_nm = 1000.0
     artifacts = simulation.write(tmp_path)
     document = json.loads(artifacts.config_path.read_text())
 

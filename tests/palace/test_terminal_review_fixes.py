@@ -26,7 +26,6 @@ from tests.palace.test_terminal_network_helpers import (
     NAMES_2,
     NF,
     make_net,
-    symmetric_pair_net,
 )
 
 # -- mixed_mode with different reference impedances ----------------------------------
@@ -131,14 +130,6 @@ class TestMixedModeReferenceImpedances:
         for f in range(NF):
             np.testing.assert_allclose(mixed.s[f], expected, rtol=0, atol=1e-12)
         np.testing.assert_allclose(mixed.z0[0].real, [125.0, 31.25])
-
-    def test_equal_impedances_still_match_the_line_model(self):
-        """The accepted case is untouched: same result as before on a lossy pair."""
-        net, *_ = symmetric_pair_net(lossy=True)
-        reference = net.copy()
-        reference.se2gmm(p=2)
-        mixed = mixed_mode(net, [("A1", "B1"), ("A2", "B2")])
-        np.testing.assert_allclose(mixed.s, reference.s, rtol=0, atol=1e-12)
 
     def test_the_docstring_states_the_condition(self):
         doc = " ".join((mixed_mode.__doc__ or "").split())

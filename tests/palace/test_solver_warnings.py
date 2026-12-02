@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 import warnings
-from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 import gsim.palace as pa
+from tests._helpers import run_script_with_default_warnings
 
 
 @pytest.mark.parametrize("kwargs", [{}, {"tolerance": 1e-8}])
@@ -59,9 +56,8 @@ def test_warnings_point_to_user_statement(statement):
     assert all(notice.lineno == 1 for notice in notices)
 
 
-@pytest.mark.parametrize(
-    ("statement", "expected"),
-    [
+def test_notices_visible_under_default_script_filters(tmp_path):
+    cases = [
         ("pa.DrivenSim().set_numerical()", "FutureWarning"),
         ("pa.DrivenSim().set_numerical(tolerance=1e-8)", "FutureWarning"),
         ("pa.DrivenSim(numerical={'order': 1})", "DeprecationWarning"),
@@ -69,30 +65,26 @@ def test_warnings_point_to_user_statement(statement):
         ("sim.numerical = {'order': 1}", "DeprecationWarning"),
         ("sim.eigenmode = {'target': 4e9}", "DeprecationWarning"),
         ("sim.set_solver(); sim.solver.linear.tolerance = 1e-8", None),
-    ],
-)
-def test_notices_visible_under_default_script_filters(tmp_path, statement, expected):
+    ]
     script = tmp_path / "user_simulation.py"
-    script.write_text(
-        "import gsim.palace as pa\nsim = pa.EigenmodeSim()\n" + statement + "\n"
-    )
-    environment = dict(os.environ)
-    environment.pop("PYTHONWARNINGS", None)
-    environment["PYTHONPATH"] = str(Path(__file__).parents[2] / "src")
-    result = subprocess.run(  # noqa: S603
-        [sys.executable, str(script)],
-        env=environment,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    if expected is None:
-        assert "DeprecationWarning:" not in result.stderr
-        assert "FutureWarning:" not in result.stderr
-    else:
-        assert expected in result.stderr
-        assert f"{script}:3:" in result.stderr
-        assert "pydantic/main.py" not in result.stderr
+    lines = ["import gsim.palace as pa"]
+    expected_notices = {}
+    for statement, category in cases:
+        lines.extend(["sim = pa.EigenmodeSim()", statement])
+        if category is not None:
+            expected_notices[len(lines)] = category
+
+    stderr = run_script_with_default_warnings(script, lines)
+    notices = [
+        line
+        for line in stderr.splitlines()
+        if ": DeprecationWarning:" in line or ": FutureWarning:" in line
+    ]
+    assert len(notices) == len(expected_notices), stderr
+    for notice, (lineno, expected) in zip(
+        notices, expected_notices.items(), strict=True
+    ):
+        assert notice.startswith(f"{script}:{lineno}: {expected}: "), notice
         if expected == "FutureWarning":
-            assert "order=2" in result.stderr
-            assert "order=1" in result.stderr
+            assert "order=2" in notice
+            assert "order=1" in notice

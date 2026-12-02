@@ -59,11 +59,20 @@ def test_two_electrodes_on_one_layer_are_two_terminals(tmp_path) -> None:
     assert [t["Index"] for t in config["Boundaries"]["Terminal"]] == [1, 2]
 
 
-def test_via_connected_electrode_takes_its_via_and_both_layers(tmp_path) -> None:
+@pytest.fixture(scope="module")
+def default_terminal_config(tmp_path_factory):
     _, config, out = _run(
-        tmp_path, FULL, [("TOP", {"net": "PLUS"}), ("LEFT", {"net": "MINUS"})]
+        tmp_path_factory.mktemp("terminal-config"),
+        FULL,
+        [("TOP", {"net": "PLUS"}), ("LEFT", {"net": "MINUS"})],
     )
-    found = _sets(config, out)
+    return config, _sets(config, out)
+
+
+def test_via_connected_electrode_takes_its_via_and_both_layers(
+    default_terminal_config,
+) -> None:
+    config, found = default_terminal_config
     assert found["Terminal"][0] == {
         "m1_xy@PLUS",
         "m1_z@PLUS",
@@ -84,11 +93,9 @@ def test_via_connected_electrode_takes_its_via_and_both_layers(tmp_path) -> None
     assert ground.isdisjoint(terminals[0] | terminals[1])
 
 
-def test_the_island_is_ground_by_default(tmp_path) -> None:
-    _, config, out = _run(
-        tmp_path, FULL, [("TOP", {"net": "PLUS"}), ("LEFT", {"net": "MINUS"})]
-    )
-    assert _sets(config, out)["Ground"] == [{"m1_xy@net3", "m1_z@net3"}]
+def test_the_island_is_ground_by_default(default_terminal_config) -> None:
+    config, found = default_terminal_config
+    assert found["Ground"] == [{"m1_xy@net3", "m1_z@net3"}]
     assert len(config["Boundaries"]["Terminal"]) == 2
 
 
