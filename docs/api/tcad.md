@@ -247,10 +247,10 @@ The device in every figure is the PN junction of the [PN junction notebook](../n
 silicon rib cut into four doped strips, 1e18 cm⁻³ on both sides of the junction, an aluminium electrode on each pad,
 and the notebook's mesh settings unless a subsection says otherwise. The figures come from
 `docs/assets/tcad/make_mesh_quality.py`, which needs the `tcad` extra and about three minutes, and which prints the
-numbers quoted below (DEVSIM 2.12.0 on Windows; other platforms and versions can differ in the last digits). None of
-the four changes has a public switch that restores the earlier behaviour, so the "before" runs of that script switch
-the new code off by patching private names of `gsim.tcad`. Treat it as a way to reproduce the figures, not as an
-interface.
+numbers quoted below (DEVSIM 2.12.0 on Windows; other platforms and versions can differ in the last digits). Grading is
+opt-in and off by default, so its "before" is the default mesh. The other three changes have no public switch that
+restores the earlier behaviour, so their "before" runs switch the new code off by patching private names of
+`gsim.tcad`. Treat it as a way to reproduce the figures, not as an interface.
 
 ### Signed edge couples and obtuse meshes
 
@@ -270,6 +270,8 @@ area. The error therefore follows the obtuse triangles of the mesh, not the devi
 (the models `SignedEdgeCouple` and `SignedNodeVolume`, set as the device's `edge_couple_model` and `node_volume_model`),
 so the potential equation is the P1 finite-element Laplacian on any triangulation and the node volumes of each Region
 add up to its area. They are set on the device alone; other DEVSIM devices in the process keep their own.
+This needs a mesh whose triangles do not overlap: on a folded mesh, where a triangle overlaps its neighbour or has zero
+area, device setup raises `ValueError` naming the Region before it sets any couple (see Limits).
 
 ![C(V) with DEVSIM's own couples and the signed ones, on a coarse and a refined mesh](../assets/tcad/mesh_quality_couples.png)
 
@@ -328,9 +330,9 @@ flips their sign at that node. On a 1e17/1e17 cm⁻³ junction meshed with 640 t
 ### Graded meshes
 
 **Symptom.** The oxide and the silicon around a small feature are meshed with many obtuse triangles. Each one costs a
-negative couple, and strongly obtuse ones can stop the Newton solve from converging (see Limits). On the PN junction with
-the oxide declared as an insulator, 32 % of the oxide triangles are obtuse, and 19 % of those in the doped silicon even
-with the notebook's refinement box.
+negative couple, and with strongly obtuse triangles the depletion width still moves by up to a few percent (see the
+measured list in the previous subsection). On the PN junction with the oxide declared as an insulator, 32 % of the oxide
+triangles are obtuse, and 19 % of those in the doped silicon even with the notebook's refinement box.
 
 **Why.** Without grading the pipeline refines along every internal curve and lets the element size grow from it at about
 2 per µm, whatever sizes you set: half of `refined_mesh_size_um` on the curve, so with the notebook's 0.02 µm roughly
@@ -376,8 +378,10 @@ lie above it.*
   with `"fine_regions"` the size grows from it outside.
 
 The preset sizes are meant for wavelengths, far too coarse for a 220 nm rib: always set the two sizes. Without grading the
-elements on the internal curves are half of `refined_mesh_size_um`, and with it they are `refined_mesh_size_um` itself,
-so halve it to keep the size when you switch grading on. The figure was made with:
+elements on every internal curve are half of `refined_mesh_size_um`. With grading, the conductors and declared Interfaces
+among `sources` get `refined_mesh_size_um` itself, and an internal curve that is not a graded feature gets no size of its
+own. Halve `refined_mesh_size_um` to keep the size on those features when you switch grading on. The figure was made
+with:
 
 ```python
 sim.solver(
