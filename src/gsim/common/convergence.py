@@ -23,10 +23,11 @@ This module is imported by module path; nothing joins ``gsim.common.__all__``.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import numbers
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -34,6 +35,22 @@ from numpy.typing import ArrayLike
 __all__ = ["ConvergenceStudy", "convergence_study"]
 
 _MIN_LEVELS = 3
+
+
+def _same_fields(a: Any, b: Any) -> bool:
+    """Whether every dataclass field of ``a`` and ``b`` is equal.
+
+    Arrays compare with ``np.array_equal(equal_nan=True)``: exact, shape-sensitive,
+    NaN equals NaN, ``0.0`` equals ``-0.0``. Other fields compare with ``==``.
+    """
+    for f in dataclasses.fields(a):
+        x, y = getattr(a, f.name), getattr(b, f.name)
+        if isinstance(x, np.ndarray) or isinstance(y, np.ndarray):
+            if not np.array_equal(x, y, equal_nan=True):
+                return False
+        elif x != y:
+            return False
+    return True
 
 
 def _readonly(a: np.ndarray) -> np.ndarray:
@@ -46,6 +63,9 @@ def _readonly(a: np.ndarray) -> np.ndarray:
 @dataclass(frozen=True, eq=False, repr=False)
 class ConvergenceStudy:
     """The outcome of :func:`convergence_study`.
+
+    Instances compare equal when every field is equal, arrays exactly (NaN equals
+    NaN); they are not hashable.
 
     Attributes:
         refinement: Value of the refined knob per level, as given.
@@ -69,6 +89,14 @@ class ConvergenceStudy:
     change_from_finest: np.ndarray
     pointwise_step_change: np.ndarray
     converged_level: int | None
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __eq__(self, other: object) -> bool:
+        """Field-by-field equality; arrays exactly, NaN equal to NaN."""
+        if type(other) is not type(self):
+            return NotImplemented
+        return _same_fields(self, other)
 
     def __repr__(self) -> str:
         """Short summary without the pointwise array."""

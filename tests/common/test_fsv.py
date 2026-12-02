@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import doctest
+import inspect
 import warnings
 from pathlib import Path
 
@@ -735,6 +736,61 @@ class TestResultObjects:
             assert 1 <= m.grade <= 6
             assert 1 <= m.spread <= 6
             assert m.mean_category in CONFIDENCE_CATEGORIES
+
+
+class TestValueEquality:
+    def test_two_independent_computations_are_equal(self):
+        a, b = fsv_comparison(*curves()), fsv_comparison(*curves())
+        assert a is not b
+        assert a == b
+        assert a.gdm == b.gdm
+
+    def test_any_field_difference_breaks_equality(self):
+        cmp = fsv_comparison(*curves())
+        bumped = cmp.adm.pointwise.copy()
+        bumped[3] += 1e-15
+        for changed in (
+            dataclasses.replace(cmp, threshold=cmp.threshold + 0.01),
+            dataclasses.replace(cmp, breakpoint=cmp.breakpoint + 1),
+            dataclasses.replace(
+                cmp, adm=dataclasses.replace(cmp.adm, pointwise=bumped)
+            ),
+            dataclasses.replace(cmp, x=cmp.x + 1.0),
+        ):
+            assert changed != cmp
+
+    def test_arrays_of_different_shape_are_unequal(self):
+        m = fsv_comparison(*curves()).adm
+        n = m.pointwise.size
+        flat = dataclasses.replace(m, pointwise=np.zeros(n))
+        shaped = dataclasses.replace(m, pointwise=np.zeros((1, n)))
+        assert flat != shaped
+
+    def test_results_are_not_hashable(self):
+        cmp = fsv_comparison(*curves())
+        for obj in (cmp, cmp.adm):
+            with pytest.raises(TypeError):
+                hash(obj)
+
+    def test_other_types_compare_unequal_without_error(self):
+        cmp = fsv_comparison(*curves())
+        assert (cmp == "cmp") is False
+        assert cmp != "cmp"
+        assert cmp.gdm != cmp.adm
+
+    def test_signed_zero_equals_zero(self):
+        m = fsv_comparison(*curves()).adm
+        n = m.pointwise.size
+        pos = dataclasses.replace(m, pointwise=np.zeros(n))
+        neg = dataclasses.replace(m, pointwise=-np.zeros(n))
+        assert pos == neg
+
+    def test_docstrings_state_the_equality_rule(self):
+        for cls in (FSVMeasure, FSVComparison):
+            assert (
+                "arrays exactly (NaN equals NaN); they are not hashable."
+                in " ".join((inspect.getdoc(cls) or "").split())
+            )
 
 
 class TestModule:
