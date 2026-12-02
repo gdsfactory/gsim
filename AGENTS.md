@@ -13,6 +13,9 @@ saved configurations, generated solver inputs, and published notebooks are user-
 - Keep optional backends importable without their extras; raise a clear error when a missing backend is used.
 - Add regression tests for consequential fixes. Assert public results or generated artifacts, including relevant
   boundary and failure cases.
+- Treat material names as case-sensitive identifiers in PDK cards, layer stacks, overrides, and backend lookups. Match
+  names, alias keys, and alias targets by exact spelling. Define supported alternate spellings as explicit aliases, such
+  as the built-in `air` alias for `Air`.
 
 ## Writing tests
 
