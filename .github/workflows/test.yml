@@ -4,6 +4,11 @@ on:
   push:
     branches:
     - main
+env:
+  # Let pytest workers share the runner's cores with the numerical libraries.
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  VECLIB_MAXIMUM_THREADS: "1"
 jobs:
   test:
     runs-on: ${{ matrix.os }}
@@ -26,7 +31,7 @@ jobs:
     - name: Create environment
       run: uv sync --dev --all-extras
     - name: Run tests
-      run: uv run pytest --durations=30 --durations-min=0.25 -rsxX
+      run: uv run pytest -n auto --maxprocesses=4 --dist=loadfile --durations=30 --durations-min=0.25 -rsxX
     - name: Run RF calibration tests
       env:
         UV_PROJECT_ENVIRONMENT: .venv-rf-analysis
@@ -50,6 +55,8 @@ jobs:
     - name: Create environment
       run: uv sync --dev --all-extras
     - name: Run tests with coverage
+      env:
+        PYTEST_ADDOPTS: -n auto --maxprocesses=4 --dist=loadfile
       run: just cov
     - name: Run RF calibration tests with coverage
       env:
