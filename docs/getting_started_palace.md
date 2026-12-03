@@ -67,6 +67,9 @@ sim.set_airbox(margin_x=0, margin_y=50.0, z_above=100.0, z_below=100.0)
   Here `margin_x=0` keeps the domain ends flush with the ends of the line, where the ports sit: the example's mesh
   spans x = ±150 µm, the length of the line, and y = ±101 µm, the 51 µm half-width of the three conductors plus the
   50 µm margin.
+- `margin_x` and `margin_y` also take a `(low, high)` tuple, to pad the -x (-y) and +x (+y) sides differently. A conductor
+  touching a PEC side wall without a port on it is shorted to the box, so with wave ports use `0` only on the sides the
+  ports face; see [Margins per side](palace_wave_ports.md#margins-per-side).
 - Without an airbox the outer boundary would touch the dielectric directly, and gsim warns about it when you mesh.
   The outer wall of a driven model with lumped ports is absorbing by default.
 

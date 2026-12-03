@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from gsim.common.stack import LayerStack
+    from gsim.palace._margins import Margin
     from gsim.palace.models import (
         BoundaryModeConfig,
         CrossSectionPlaneConfig,
@@ -295,8 +296,8 @@ def _generate_native_boundarymode_groups(
     margin_x: float,
     margin_y: float,
     air_margin: float,
-    airbox_margin_x: float | None,
-    airbox_margin_y: float | None,
+    airbox_margin_x: Margin | None,
+    airbox_margin_y: Margin | None,
     airbox_z_above: float | None,
     airbox_z_below: float | None,
     airbox_material: str = "air",
@@ -1388,8 +1389,8 @@ def generate_mesh(
     margin_x: float = 50.0,
     margin_y: float = 50.0,
     air_margin: float = 50.0,
-    airbox_margin_x: float | None = None,
-    airbox_margin_y: float | None = None,
+    airbox_margin_x: Margin | None = None,
+    airbox_margin_y: Margin | None = None,
     airbox_z_above: float | None = None,
     airbox_z_below: float | None = None,
     airbox_material: str = "air",
@@ -1442,8 +1443,10 @@ def generate_mesh(
         margin_x: X-axis margin around design (um)
         margin_y: Y-axis margin around design (um)
         air_margin: Legacy isotropic airbox margin (um)
-        airbox_margin_x: Extra x-margin for explicit airbox (um)
-        airbox_margin_y: Extra y-margin for explicit airbox (um)
+        airbox_margin_x: Extra x-margin for explicit airbox (um); a number,
+            or ``(low, high)`` for the -x and +x sides
+        airbox_margin_y: Extra y-margin for explicit airbox (um); a number,
+            or ``(low, high)`` for the -y and +y sides
         airbox_z_above: Extra +z margin for explicit airbox (um)
         airbox_z_below: Extra -z margin for explicit airbox (um)
         airbox_material: Material name for the native-2D BoundaryMode background
