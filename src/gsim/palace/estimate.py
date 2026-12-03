@@ -291,8 +291,9 @@ def _machine(
     value = float(default.get("memory_gib", DEFAULT_MACHINE_MEMORY_GIB))
     procs = default.get("mpi_procs", 95)
     return value, (
-        f"the largest successful run in the fitted data ({procs} MPI processes); "
-        "not a limit of the cloud service"
+        "default comparison threshold: the largest successful peak in the fitted "
+        f"data ({procs} MPI processes); not a limit of the cloud service, check "
+        "the RAM of the selected tier"
     )
 
 

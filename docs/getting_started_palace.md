@@ -182,8 +182,9 @@ Palace resource estimate (driven_adaptive, MUMPS)
   DOFs:    50,992 (counted from the mesh edges, faces and tetrahedra)
   Memory:  0.7 GiB per node, range 0.5 to 1.0 GiB (typical error 16 %)
   Time:    6 s, range 3 s to 46 s (solve only; typical factor x1.4)
-  Machine: 194.55 GiB per node, the largest successful run in the fitted data (95 MPI processes);
-           not a limit of the cloud service
+  Machine: 194.55 GiB per node, default comparison threshold: the largest successful peak in the
+           fitted data (95 MPI processes); not a limit of the cloud service, check the RAM of the
+           selected tier
   Note:    50,992 DOFs is below the smallest run behind the fit (201,928): a power law has no fixed
            overhead, so memory and time may be underestimated for such a small mesh
   Note:    adaptive sweep: the sample count is not known before the run; time is for 8 samples (the
@@ -229,9 +230,9 @@ for the cap you set with `adaptive_max_samples`.
 
 **When there is a warning.**
 
-- The estimate, or the upper end of its range, is above the machine memory. By default that is 194.55 GiB per node, the
-  largest successful run in the data, on 95 MPI processes. It is not a limit of the cloud service, which picks its
-  resources itself (see [Cloud sizing metadata](api/cloud.md#sizing-metadata)). Pass `machine_memory_gib=` to compare
+- The estimate, or the upper end of its range, is above the machine memory. By default that is the **default comparison
+  threshold** of 194.55 GiB per node, the largest successful peak in the data, on 95 MPI processes. It is not a limit
+  of the cloud service, which picks its resources itself (see [Cloud sizing metadata](api/cloud.md#sizing-metadata)). Pass `machine_memory_gib=` to compare
   with another size.
 - The number of unknowns is more than 1.5 times the largest run behind the fit. The uniform-sweep fits stop at about
   1.1 million DOFs (MUMPS) and 0.57 million (SuperLU), the adaptive ones at 15.1 and 1.4 million, so above those the

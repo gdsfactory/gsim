@@ -338,7 +338,8 @@ def test_machine_defaults_to_the_fits_default_machine():
     est = _estimate(dofs=1000)
 
     assert est.machine_memory_gib == 50.0
-    assert "largest successful run" in est.machine_assumption
+    assert "default comparison threshold" in est.machine_assumption
+    assert "largest successful peak" in est.machine_assumption
     assert "not a limit of the cloud service" in est.machine_assumption
 
 
