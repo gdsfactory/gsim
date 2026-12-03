@@ -152,6 +152,8 @@ study.converged, study.converged_level, study.uncertainty
 
 Limits:
 
+- `converged` means the changes stayed within `tol`, not that they shrink: a steady drift of steps just below `tol`
+  counts as converged. Check `study.contraction` (well below 1 for a decaying change) when that matters.
 - Every level must be sampled at the same frequencies; the helper does not interpolate. Compare the grids before
   stacking.
 - Refine one knob at a time. FDTD `pml_cells` counts cells, so a smaller `cell_size_nm` at fixed `pml_cells` also thins
@@ -220,6 +222,10 @@ convergence studies, and the solver and inputs. The record evaluates each criter
 lists the ones not met or not evaluated as caveats. It gives no overall verdict, so `if record.caveats:` is your gate.
 The fields follow the NASA-STD-7009B requirements for those themes, listed in the `gsim.common.validation_record`
 reference. The record is evidence for a credibility assessment, not the assessment.
+
+A record is self-attested. Reading it checks that the stored summaries agree with the embedded results, which catches
+edits and corruption, but nothing in the file proves the results came from a solver run. Only the reference digest ties
+a record to data: recompute it with `reference_digest` from the reference data you hold.
 
 ```python
 from gsim.common.validation_record import (

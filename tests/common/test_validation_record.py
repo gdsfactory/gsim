@@ -1257,6 +1257,98 @@ def test_derived_fields_checked_on_load(tmp_path):
     )
 
 
+def _unmasked_doc():
+    """Fixture document whose study has every sample valid at every level."""
+    h = np.array([1.0, 0.5, 0.25, 0.125])
+    x = np.linspace(0.0, 1.0, 7)
+    values = 1.0 + 0.2 * h[:, None] ** 2 * (1.0 + x)[None, :]
+    study = convergence_study(h, values, tol=0.1)
+    entry = ConvergenceEntry(quantity="t", parameter="resolution", study=study)
+    return make_record(convergence=[entry]).to_dict()
+
+
+def _refused(doc, *patterns):
+    with pytest.raises(ValueError) as info:
+        ValidationRecord.from_dict(doc)
+    for p in patterns:
+        assert re.search(p, str(info.value)), (p, str(info.value))
+
+
+def test_unmasked_study_round_trips():
+    doc = _unmasked_doc()
+    assert ValidationRecord.from_dict(doc).to_dict() == doc
+
+
+@pytest.mark.parametrize("value", [-5.0, -1e-300])
+def test_negative_change_from_finest_is_refused(tmp_path, value):
+    # A negative uncertainty would make an uncertainty bound pass.
+    _fails(
+        tmp_path,
+        lambda d: d["convergence"][0]["study"]["change_from_finest"].__setitem__(
+            1, value
+        ),
+        r"convergence\[0\]\.study\.change_from_finest",
+        "non-negative",
+    )
+
+
+def test_negative_pointwise_step_change_is_refused(tmp_path):
+    def edit(d):
+        study = d["convergence"][0]["study"]
+        study["pointwise_step_change"][2] = [
+            -v for v in study["pointwise_step_change"][2]
+        ]
+        study["step_change"][2] = max(study["pointwise_step_change"][2])
+
+    _fails(tmp_path, edit, r"pointwise_step_change", "non-negative")
+
+
+def test_next_to_finest_change_must_equal_the_last_step_change(tmp_path):
+    _fails(
+        tmp_path,
+        lambda d: d["convergence"][0]["study"]["change_from_finest"].__setitem__(
+            2, 0.001
+        ),
+        r"convergence\[0\]\.study\.change_from_finest",
+        "last step change",
+    )
+
+
+def test_zero_uncertainty_breaks_the_triangle_inequality():
+    # Setting the converged level's change to 0 claims no uncertainty; the
+    # step changes on either side of it contradict that.
+    doc = _unmasked_doc()
+    study = doc["convergence"][0]["study"]
+    assert study["converged_level"] == 1
+    study["change_from_finest"][1] = 0.0
+    _refused(doc, r"convergence\[0\]\.study\.change_from_finest", "triangle")
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_inflated_change_from_finest_breaks_the_triangle_inequality(index):
+    doc = _unmasked_doc()
+    study = doc["convergence"][0]["study"]
+    study["change_from_finest"][index] += 0.05
+    _refused(doc, "triangle")
+
+
+def test_gdm_must_be_hypot_of_adm_and_fdm():
+    # Each replacement block is consistent with its own summaries.
+    x = np.linspace(0.0, 1.0, N)
+    fsv = fsv_comparison(np.sin(6 * x) + 2, np.cos(5 * x) + 2, x1=x, x2=x)
+    assert fsv.fdm.mean > 0
+    assert fsv.adm.mean > 0
+    comparison = Comparison(quantity="t", reference="meas", fsv=fsv)
+    base = make_record(comparisons=[comparison]).to_dict()
+    assert ValidationRecord.from_dict(base).to_dict() == base
+    for source in ("adm", "fdm"):
+        doc = copy.deepcopy(base)
+        doc["comparisons"][0]["fsv"]["gdm"] = copy.deepcopy(
+            doc["comparisons"][0]["fsv"][source]
+        )
+        _refused(doc, r"comparisons\[0\]\.fsv\.gdm\.pointwise", "hypot")
+
+
 def test_record_level_checks_rerun_on_load(tmp_path):
     _fails(
         tmp_path,
