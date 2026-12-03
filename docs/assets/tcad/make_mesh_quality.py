@@ -23,7 +23,7 @@ names can change with the package, and this script has to follow them.
 Needs the ``tcad`` extra (DEVSIM) and matplotlib. Run it from the
 repository root::
 
-    python docs/assets/tcad/make_mesh_quality.py
+    uv run --extra tcad python docs/assets/tcad/make_mesh_quality.py
 
 It takes about three minutes; the printed numbers are the ones quoted in the
 text of the guide.
