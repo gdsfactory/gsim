@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from gsim.common import Geometry, LayerStack
 from gsim.common.cloud import CloudJobMixin
+from gsim.palace._margins import normalize_margin
 from gsim.palace._mesh_reuse import PORT_LISTS
 from gsim.palace._superconductor import SuperconductorConfig
 from gsim.palace.models import (
@@ -728,8 +729,8 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
     def set_airbox(
         self,
         *,
-        margin_x: float | None = None,
-        margin_y: float | None = None,
+        margin_x: float | tuple[float, float] | None = None,
+        margin_y: float | tuple[float, float] | None = None,
         z_above: float | None = None,
         z_below: float | None = None,
         material: str = "air",
@@ -753,10 +754,13 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
         airbox region remains air.
 
         Args:
-            margin_x: Airbox x-margin around the design (um).
-                Defaults to ``0.0`` when omitted.
-            margin_y: Airbox y-margin around the design (um).
-                Defaults to ``0.0`` when omitted.
+            margin_x: Airbox x-margin around the design (um). A float pads
+                both sides equally; a ``(low, high)`` tuple pads the -x side
+                by ``low`` and the +x side by ``high``. Defaults to ``0.0``
+                when omitted.
+            margin_y: Airbox y-margin around the design (um), a float or a
+                ``(low, high)`` tuple for the -y and +y sides. Defaults to
+                ``0.0`` when omitted.
             z_above: Airbox extension above the stack top (um).
                 Defaults to ``0.0`` when omitted.
             z_below: Airbox extension below the stack bottom (um).
@@ -770,16 +774,21 @@ class PalaceSimMixin(CloudJobMixin, SolverSettingsMixin):
                 substrate layer left out of the stack does not move it.
             material: Background material name for the padded region
                 (default ``"air"``).
+
+        Note:
+            With wave ports and the default PEC outer wall, a conductor that
+            touches a side wall without a port on it is shorted to the box.
+            The 2-D port eigenproblem then finds only an evanescent mode. Give
+            such a side a margin, and use ``0`` only on the sides the ports
+            face. A corner whose ports face -y and +x needs
+            ``margin_x=(50, 0), margin_y=(0, 50)``, which one margin per axis
+            cannot express.
         """
-        mx = 0.0 if margin_x is None else margin_x
-        my = 0.0 if margin_y is None else margin_y
+        mx = normalize_margin(0.0 if margin_x is None else margin_x, "margin_x")
+        my = normalize_margin(0.0 if margin_y is None else margin_y, "margin_y")
         za = 0.0 if z_above is None else z_above
         zb = 0.0 if z_below is None else z_below
 
-        if mx < 0:
-            raise ValueError("margin_x must be >= 0")
-        if my < 0:
-            raise ValueError("margin_y must be >= 0")
         if za < 0 or zb < 0:
             raise ValueError("z_above and z_below must be >= 0")
         if not material or not isinstance(material, str):

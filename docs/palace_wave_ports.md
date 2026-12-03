@@ -113,6 +113,21 @@ With `margin_x=0.0` the port faces are the end faces of the domain. gsim does no
 passes and the mesh is built with the face at the end of the line, inside the domain. What Palace does with a wave-port face
 that is not on the domain boundary was not run for this page; follow the notebooks and use `margin_x=0.0`.
 
+### Margins per side
+
+A conductor that touches a side wall of the PEC box without a port on that wall is shorted to the box, and the 2D port
+eigenproblem then finds only an evanescent mode (Palace logs `Wave port ... selected an evanescent mode`). So give every side
+without a port a margin, and use `0` only on the sides the ports face. `margin_x` and `margin_y` of `set_airbox()` take a
+float for both sides of the axis, or a `(low, high)` tuple: `low` pads the -x (-y) side and `high` the +x (+y) side. A corner
+whose ports face -y and +x needs `0` on exactly those two sides:
+
+```python
+sim.set_airbox(margin_x=(50.0, 0.0), margin_y=(0.0, 50.0), z_above=100.0, z_below=100.0)
+```
+
+The domain is then `[xmin - 50, xmax]` by `[ymin, ymax + 50]` around the layout, and a `max_size` port that sits at the -y or +x edge of the
+layout lies on a face of the domain. A float keeps its meaning (both sides equal), and two equal sides are stored as the float.
+
 ## 3. The outer wall is PEC by default
 
 Palace solves the port mode with perfect-conductor outer edges. If the 3D domain around it were absorbing, the domain and the

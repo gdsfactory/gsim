@@ -575,7 +575,8 @@ assert not inductance.problems()
   cancels the first-order wall error. An absorbing wall is refused, since Palace
   ignores it in a magnetostatic solve.
 - **Airbox and mesh.** Keep every airbox extent (`margin_x`, `margin_y`, `z_above`,
-  `z_below`) at least as large as the larger lateral side of the meshed conductors;
+  `z_below`) at least as large as the larger lateral side of the meshed conductors
+  (for a `(low, high)` margin, each side);
   marker layers that are not meshed do not count. `validate_config()` warns
   otherwise. Set `refined_mesh_size` to at most half the trace width, or pass
   `auto_size=True`, and keep `max_mesh_size` coarse in the large airbox. `fmax` has no
