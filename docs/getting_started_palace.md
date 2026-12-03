@@ -239,9 +239,15 @@ for the cap you set with `adaptive_max_samples`.
   estimate is an extrapolation and its range is optimistic.
 - Adaptive mesh refinement or uniform refinement levels are on. The estimate is for the input mesh and does not
   include them.
+- `Solver.Order` is not 2, the only order the fits were measured at. With Palace's default p-multigrid the direct
+  solver factorizes the order-1 coarse space, so memory per DOF depends on the order: order 1 is likely underestimated,
+  orders 3 and 4 likely overestimated. `MGMaxLevels` 1 (no multigrid) is likely underestimated too.
+
+A driven run with one or two frequency samples is estimated as a uniform sweep even when `adaptive_tol` is set, because
+Palace runs a uniform sweep when there are no more samples than the two band ends. The fits come from CPU runs only.
 
 **What is not covered.** Without a fit there is no estimate (`estimate.available` is `False` and `estimate.reason` says
-why): electrostatic, magnetostatic and boundary-mode runs, driven runs with an iterative linear solver, STRUMPACK, and
+why): electrostatic and magnetostatic runs, driven runs with an iterative linear solver, STRUMPACK, and
 every other solver (Meep, FDTD). `Default` as the linear solver is read as SuperLU, as it resolved in the logged runs.
 The data holds no failed run, so it cannot show where a machine runs out of memory, and it mixes several Palace builds
 and machine sizes. The number of unknowns is the count before Palace's own preprocessing; it has not been compared with

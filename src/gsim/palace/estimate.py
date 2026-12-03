@@ -48,6 +48,11 @@ _TIME_LOO_WARNING = 0.5
 _DOFS_CROSS_CHECK = 0.10
 # Palace's own default of AdaptiveMaxSamples.
 _PALACE_ADAPTIVE_MAX_SAMPLES = 20
+# Frequency samples the adaptive sweep (PROM) starts from: the two band ends. With
+# no more samples than this Palace runs a uniform sweep instead.
+_PALACE_PROM_INDICES = 2
+# Field order of the runs behind every fit (the only key of ``dofs_per_tet``).
+_CALIBRATED_ORDER = 2
 
 # Palace's Solver.Linear.Type mapped to the linear-solver key of the fits.
 # ``Default`` resolved to SuperLU in every driven and mode log of the data; that
@@ -333,6 +338,61 @@ def _find_group(
     return None
 
 
+def _counted_dofs(
+    stats: Mapping[str, Any], order: int, tets: int, topology: Mapping[str, Any]
+) -> int:
+    """Return the Nedelec DOFs of the mesh.
+
+    Reads the count ``mesh()`` stored in ``stats["field_dofs"]`` when it is for
+    this order, and counts again from the topology otherwise.
+    """
+    stored = stats.get("field_dofs")
+    if isinstance(stored, dict):
+        count = stored.get("estimated_field_dofs")
+        if count is not None and stored.get("field_order") == order:
+            return int(count)
+    return nedelec_dofs(order, topology["edges"], topology["triangular_faces"], tets)
+
+
+def _note_order_and_device(
+    solver: str,
+    order: Any,
+    solver_config: Mapping[str, Any],
+    warnings: list[str],
+    notes: list[str],
+) -> None:
+    """Add what the fits do not cover: other orders, no multigrid, other devices.
+
+    The fits come from CPU runs at order 2 with Palace's default multigrid. The
+    boundary-mode group has no recorded order and runs without multigrid by
+    default, so only the device note applies to it.
+    """
+    device = str(solver_config.get("Device") or "CPU")
+    if device.upper() != "CPU":
+        notes.append(
+            f"the fits come from CPU runs only; the memory and time of Device "
+            f"{device} may differ"
+        )
+    if solver == "boundary_mode":
+        return
+    max_levels = (solver_config.get("Linear") or {}).get("MGMaxLevels")
+    if max_levels == 1 and order != 1:
+        warnings.append(
+            "MGMaxLevels is 1 (no p-multigrid): the direct solver factorizes the "
+            f"full order-{order} system instead of the order-1 coarse space, which "
+            "the fits were not calibrated for (default multigrid), so memory is "
+            "likely underestimated"
+        )
+    elif order != _CALIBRATED_ORDER:
+        warnings.append(
+            f"the fits are calibrated at order {_CALIBRATED_ORDER} but Order is "
+            f"{order}: Palace uses p-multigrid with the direct solver on the "
+            "order-1 coarse space, so memory per DOF depends on the order "
+            "(order 1 is likely underestimated, orders 3 and 4 likely "
+            "overestimated)"
+        )
+
+
 def estimate_from_inputs(
     config: Mapping[str, Any],
     mesh_stats: Mapping[str, Any] | None,
@@ -371,12 +431,28 @@ def estimate_from_inputs(
     problem = (config.get("Problem") or {}).get("Type")
     driven = solver_config.get("Driven") or {}
 
+    notes: list[str] = []
+    warnings: list[str] = []
     if problem == "Driven":
         solver = (
             "driven_adaptive"
             if (driven.get("AdaptiveTol") or 0) > 0
             else "driven_uniform"
         )
+        sweep_points = count_sweep_points(driven.get("Samples"))
+        if (
+            solver == "driven_adaptive"
+            and sweep_points is not None
+            and sweep_points <= _PALACE_PROM_INDICES
+        ):
+            # Palace reverts to a uniform sweep when there are no more samples
+            # than the PROM starts from (the two ends of the band).
+            solver = "driven_uniform"
+            notes.append(
+                f"the sweep has {sweep_points} frequency sample(s), no more than "
+                f"the {_PALACE_PROM_INDICES} Palace starts an adaptive sweep from: "
+                "Palace reverts to a uniform sweep, so the uniform fit is used"
+            )
     elif problem == "Eigenmode":
         solver = "eigen"
     elif problem == "BoundaryMode":
@@ -402,8 +478,12 @@ def estimate_from_inputs(
         )
 
     machine, assumption = _machine(fits, machine_memory_gib)
-    warnings: list[str] = []
-    notes: list[str] = []
+    # What the memory is compared with, as worded in the warnings
+    limit = (
+        "the machine memory"
+        if machine_memory_gib is not None
+        else "the default comparison threshold"
+    )
     if configured == "Default":
         notes.append(
             "linear solver Default is read as SuperLU, as it resolved in the "
@@ -412,15 +492,14 @@ def estimate_from_inputs(
 
     # Number of unknowns
     order = solver_config.get("Order", 1)
+    _note_order_and_device(solver, order, solver_config, warnings, notes)
     tets = stats.get("tetrahedra")
     topology = stats.get("topology")
     ratio = (group.get("dofs_per_tet") or {}).get(str(order)) or {}
     per_tet = ratio.get("median")
     from_topology = None
     if tets and topology and solver != "boundary_mode":
-        from_topology = nedelec_dofs(
-            order, topology["edges"], topology["triangular_faces"], tets
-        )
+        from_topology = _counted_dofs(stats, order, tets, topology)
     from_ratio = tets * per_tet if tets and per_tet else None
     spread_factor = 1.0
     if dofs is not None:
@@ -466,13 +545,13 @@ def estimate_from_inputs(
         )
     if memory > machine:
         warnings.append(
-            f"estimated memory {memory:.1f} GiB per node is above the machine "
-            f"memory of {machine:g} GiB"
+            f"estimated memory {memory:.1f} GiB per node is above {limit} of "
+            f"{machine:g} GiB"
         )
     elif memory_range[1] > machine:
         warnings.append(
             f"the upper end of the memory range ({memory_range[1]:.1f} GiB per "
-            f"node) is above the machine memory of {machine:g} GiB"
+            f"node) is above {limit} of {machine:g} GiB"
         )
     refinement = (config.get("Model") or {}).get("Refinement") or {}
     if (refinement.get("MaxIts") or 0) > 0:

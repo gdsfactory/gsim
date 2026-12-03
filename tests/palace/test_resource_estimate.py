@@ -205,6 +205,180 @@ def test_adaptive_typical_samples_never_exceed_the_cap():
     assert est.time_s == pytest.approx((3 * 2) ** 2)
 
 
+@pytest.mark.parametrize(
+    ("freqs", "solver", "time"),
+    [
+        ([5.0], "driven_uniform", 2.0),  # 2 excitations x 1 point
+        ([1.0, 2.0], "driven_uniform", 4.0),
+        ([1.0, 2.0, 3.0], "driven_adaptive", None),
+    ],
+)
+def test_adaptive_sweep_with_at_most_two_samples_is_a_uniform_run(freqs, solver, time):
+    config = _driven_config(adaptive=True)
+    config["Solver"]["Driven"]["Samples"] = [{"Type": "List", "Freq": freqs}]
+    est = _estimate(config, dofs=1000)
+
+    assert est.solver == solver
+    reverted = any("reverts to a uniform sweep" in n for n in est.notes)
+    assert reverted == (time is not None)
+    if time is not None:
+        assert est.time_s == pytest.approx(time)
+        assert est.time_range_s == pytest.approx(
+            (time / math.exp(0.4), time * math.exp(0.4))
+        )
+        assert not any("not known before the run" in n for n in est.notes)
+
+
+def test_adaptive_sweep_of_unreadable_size_stays_adaptive():
+    config = _driven_config(adaptive=True)
+    config["Solver"]["Driven"]["Samples"] = [{"Type": "Surprise"}]
+    est = _estimate(config, dofs=1000)
+
+    assert est.solver == "driven_adaptive"
+    assert not any("reverts to a uniform sweep" in n for n in est.notes)
+
+
+def test_one_frequency_adaptive_sweep_takes_the_uniform_memory_group():
+    fits = {
+        **FITS,
+        "groups": [
+            FITS["groups"][0],
+            {**FITS["groups"][1], "memory": {"a": 0.02, "p": 1.0, "loo": 0.1}},
+        ],
+    }
+    config = _driven_config(adaptive=True)
+    config["Solver"]["Driven"]["Samples"] = [{"Type": "Point", "Freq": [5.0]}]
+
+    one = estimate_from_inputs(config, {}, fits=fits, dofs=1000)
+    five = _driven_config(adaptive=True)
+    many = estimate_from_inputs(five, {}, fits=fits, dofs=1000)
+
+    assert one.memory_gib == pytest.approx(10.0)
+    assert many.memory_gib == pytest.approx(20.0)
+
+
+# --- what the fits do not cover -----------------------------------------------
+
+
+def test_the_calibrated_order_gets_no_order_warning():
+    est = _estimate(dofs=1000, machine_memory_gib=1000)
+
+    assert est.warnings == ()
+
+
+@pytest.mark.parametrize(
+    ("order", "direction"),
+    [(1, "order 1 is likely underestimated"), (3, "orders 3 and 4 likely")],
+)
+def test_other_orders_are_warned_about(order, direction):
+    est = _estimate(_driven_config(order=order), dofs=1000, machine_memory_gib=1000)
+
+    assert len(est.warnings) == 1
+    text = est.warnings[0]
+    assert f"calibrated at order 2 but Order is {order}" in text
+    assert "p-multigrid" in text
+    assert direction in text
+    assert est.memory_gib == pytest.approx(10.0)  # the estimate itself is unchanged
+
+
+def test_no_multigrid_is_warned_about():
+    config = _driven_config()
+    config["Solver"]["Linear"]["MGMaxLevels"] = 1
+    est = _estimate(config, dofs=1000, machine_memory_gib=1000)
+
+    assert len(est.warnings) == 1
+    assert "MGMaxLevels is 1" in est.warnings[0]
+    assert "underestimated" in est.warnings[0]
+
+
+def test_default_multigrid_levels_get_no_multigrid_warning():
+    config = _driven_config()
+    config["Solver"]["Linear"]["MGMaxLevels"] = 100
+    est = _estimate(config, dofs=1000, machine_memory_gib=1000)
+
+    assert est.warnings == ()
+
+
+def test_order_one_without_multigrid_gets_one_warning():
+    config = _driven_config(order=1)
+    config["Solver"]["Linear"]["MGMaxLevels"] = 1
+    est = _estimate(config, dofs=1000, machine_memory_gib=1000)
+
+    assert len(est.warnings) == 1
+    assert "calibrated at order 2 but Order is 1" in est.warnings[0]
+
+
+def test_boundary_mode_gets_no_order_or_multigrid_warning():
+    fits = {
+        **FITS,
+        "groups": [
+            {
+                "solver": "boundary_mode",
+                "linear_solver": "MUMPS",
+                "dofs_min": 10,
+                "dofs_max": 100,
+                "memory": {"a": 1.0, "p": 1.0, "loo": 0.1},
+                "time": {"b": 1.0, "q": 1.0, "w": 1.0, "loo": 0.1},
+            }
+        ],
+    }
+    config = {
+        "Problem": {"Type": "BoundaryMode"},
+        "Solver": {"Order": 3, "Linear": {"Type": "MUMPS", "MGMaxLevels": 1}},
+    }
+
+    est = estimate_from_inputs(config, {}, fits=fits, dofs=50, machine_memory_gib=1000)
+
+    assert est.available
+    assert est.warnings == ()
+
+
+@pytest.mark.parametrize("device", ["GPU", "gpu", "Cuda"])
+def test_a_device_other_than_cpu_is_noted(device):
+    config = _driven_config()
+    config["Solver"]["Device"] = device
+    est = _estimate(config, dofs=1000)
+
+    assert est.available
+    assert any("CPU runs only" in note and device in note for note in est.notes)
+
+
+@pytest.mark.parametrize("device", [None, "CPU", "cpu"])
+def test_the_cpu_device_gets_no_device_note(device):
+    config = _driven_config()
+    if device is not None:
+        config["Solver"]["Device"] = device
+    est = _estimate(config, dofs=1000)
+
+    assert not any("CPU runs only" in note for note in est.notes)
+
+
+def test_dofs_are_read_from_the_mesh_stats_when_they_are_there():
+    stats = {
+        **TWO_TETS,
+        "field_dofs": {"estimated_field_dofs": 777, "field_order": 2},
+    }
+    est = _estimate(stats=stats)
+
+    assert est.dofs == 777  # not the 32 counted from the topology
+    assert est.dofs_source == "mesh_topology"
+
+
+@pytest.mark.parametrize(
+    "field_dofs",
+    [
+        {"estimated_field_dofs": 777, "field_order": 3},  # another order
+        {"estimated_field_dofs": None, "field_order": 2},  # no estimate
+        None,
+    ],
+)
+def test_dofs_are_counted_again_when_the_stored_count_does_not_apply(field_dofs):
+    stats = {**TWO_TETS, "field_dofs": field_dofs}
+    est = _estimate(stats=stats)
+
+    assert est.dofs == 32
+
+
 def test_time_fit_that_is_loose_is_noted_not_warned():
     est = _estimate(_driven_config(adaptive=True), dofs=1000)  # time loo 0.6
 
@@ -323,6 +497,22 @@ def test_warning_when_memory_exceeds_the_machine():
     assert len(est.warnings) == 1
     assert "10.0 GiB" in est.warnings[0]
     assert "above the machine memory of 5 GiB" in est.warnings[0]
+
+
+def test_warning_names_the_default_threshold_when_no_machine_is_given():
+    est = _estimate(dofs=10_000)  # 100 GiB against the default 50 GiB
+
+    assert len(est.warnings) == 1
+    assert "above the default comparison threshold of 50 GiB" in est.warnings[0]
+    assert "machine memory" not in est.warnings[0]
+
+
+def test_upper_end_warning_names_the_default_threshold_when_no_machine_is_given():
+    est = _estimate(dofs=4_500)  # 45 GiB, range 36.8 to 55.0 GiB, default 50 GiB
+
+    assert len(est.warnings) == 1
+    assert "upper end of the memory range" in est.warnings[0]
+    assert "above the default comparison threshold of 50 GiB" in est.warnings[0]
 
 
 def test_warning_when_only_the_upper_end_exceeds_the_machine():
@@ -499,9 +689,14 @@ def test_missing_fits_file_gives_no_estimate(monkeypatch):
 # --- the simulation ----------------------------------------------------------
 
 
-def _sim_with_config(tmp_path, monkeypatch, **driven):
-    """A meshless driven sim whose real ``write_config`` has run."""
+def _sim_with_config(tmp_path, monkeypatch, *, f=None, **driven):
+    """A meshless driven sim whose real ``write_config`` has run.
+
+    ``f`` calls ``set_driven(f=...)`` (one frequency, adaptive tolerance kept).
+    """
     sim = pa.DrivenSim(solver={"driven": {"fmin": 2e9, "fmax": 8e9, **driven}})
+    if f is not None:
+        sim.set_driven(f=f)
     sim.set_output_dir(tmp_path)
     monkeypatch.setattr(type(sim), "_resolve_stack", lambda self: LayerStack())
     sim._last_ports = []
@@ -561,6 +756,33 @@ def test_estimate_follows_the_written_adaptive_settings(tmp_path, monkeypatch):
 
     assert est.solver == "driven_adaptive"
     assert any("cap of 9" in note for note in est.notes)
+
+
+def test_estimate_of_a_one_frequency_sim_uses_the_uniform_group(tmp_path, monkeypatch):
+    sim = _sim_with_config(tmp_path, monkeypatch, f=5e9)
+    written = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    # set_driven keeps the default adaptive tolerance
+    assert written["Solver"]["Driven"]["AdaptiveTol"] > 0
+
+    est = sim.estimate_resources()
+
+    assert est.solver == "driven_uniform"
+    group = next(
+        g
+        for g in _shipped_fits()["groups"]
+        if (g["solver"], g["linear_solver"]) == ("driven_uniform", "MUMPS")
+    )
+    # no excited port: one excitation, one frequency: one unit of work
+    expected = group["time"]["b"] * est.dofs ** group["time"]["q"]
+    assert est.time_s == pytest.approx(expected)
+    assert est.time_range_s is not None
+    assert est.time_error is not None
+    # a uniform sweep has no sample cap: the upper end is the central time times
+    # the band
+    assert est.time_range_s[1] == pytest.approx(
+        est.time_s * math.exp(2 * est.time_error)
+    )
+    assert any("reverts to a uniform sweep" in note for note in est.notes)
 
 
 def test_estimate_takes_the_machine_from_the_caller(tmp_path, monkeypatch):
@@ -637,7 +859,10 @@ def test_upload_logs_the_estimate_and_warns_above_the_machine(submit_sim, caplog
         for r in caplog.records
         if r.name == LOGGER and r.levelno == logging.WARNING
     ]
-    assert any("above the machine memory of 194.55 GiB" in m for m in warned)
+    assert any(
+        "above the default comparison threshold of 194.55 GiB" in m for m in warned
+    )
+    assert not any("machine memory" in m for m in warned)
 
 
 def test_run_prepares_the_upload_through_the_estimate(submit_sim, monkeypatch):
