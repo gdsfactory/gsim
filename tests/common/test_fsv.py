@@ -459,7 +459,10 @@ class TestAnnexH:
 
     @pytest.fixture
     def data(self):
-        d = np.loadtxt(Path(__file__).parents[1] / "data" / "fsv_annex_h.txt")
+        path = Path(__file__).parents[1] / "data" / "fsv_annex_h.txt"
+        if not path.is_file():
+            pytest.skip(f"Annex H data file {path.name} is not present")
+        d = np.loadtxt(path)
         assert d.shape == (201, 2)
         return d[:, 0], d[:, 1]
 

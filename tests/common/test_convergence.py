@@ -146,6 +146,36 @@ class TestInputs:
         s = convergence_study([1, 2, 3], [0, 4, 5], tol=2)
         np.testing.assert_array_equal(s.step_change, [4.0, 1.0])
 
+    def test_unsigned_integers_do_not_wrap(self):
+        # uint8 0 - 255 wraps to 1 if subtracted in the input dtype
+        s = convergence_study([1, 2, 3], np.array([0, 0, 255], dtype=np.uint8), tol=2)
+        np.testing.assert_array_equal(s.step_change, [0.0, 255.0])
+        assert not s.converged
+        assert s.uncertainty == 255.0
+
+    def test_large_signed_integers_do_not_overflow(self):
+        big = 2**62
+        v = np.array([-big, big, big], dtype=np.int64)
+        s = convergence_study([1, 2, 3], v, tol=1.0)
+        np.testing.assert_array_equal(s.step_change, [2.0**63, 0.0])
+        np.testing.assert_array_equal(s.change_from_finest, [2.0**63, 0.0, 0.0])
+        assert s.converged_level == 1
+        assert s.uncertainty == 0.0
+        assert (s.change_from_finest >= 0).all()
+
+    @pytest.mark.parametrize("dtype", [np.float16, np.float32, np.complex64])
+    def test_narrow_floats_are_widened(self, dtype):
+        v = np.array([1.0, 1.5, 1.75], dtype=dtype)
+        s = convergence_study([1, 2, 3], v, tol=0.3)
+        assert s.step_change.dtype == np.float64
+        np.testing.assert_array_equal(s.step_change, [0.5, 0.25])
+
+    def test_a_steady_drift_counts_as_converged_without_contracting(self):
+        # Documented: converged does not imply a shrinking change.
+        s = convergence_study([1, 2, 3, 4], [0.0, 0.009, 0.018, 0.027], tol=0.01)
+        assert s.converged
+        assert s.contraction == pytest.approx(1.0, rel=1e-12)
+
 
 class TestDegenerateRatios:
     def test_constant_values(self):

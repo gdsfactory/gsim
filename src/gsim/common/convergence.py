@@ -110,7 +110,12 @@ class ConvergenceStudy:
 
     @property
     def converged(self) -> bool:
-        """Whether some level is usable (the last step change is within ``tol``)."""
+        """Whether some level is usable (the last step change is within ``tol``).
+
+        This does not imply that the change shrinks with refinement: a steady
+        drift whose steps stay within ``tol`` counts as converged. Check
+        :attr:`contraction` when that matters.
+        """
         return self.converged_level is not None
 
     @property
@@ -138,7 +143,9 @@ class ConvergenceStudy:
 
         Estimates the error left in the finest level; exact for geometric
         changes only. A change is not an error; no extrapolation is applied and
-        this is not folded into :attr:`uncertainty`.
+        this is not folded into :attr:`uncertainty`. As r approaches 1 the
+        estimate grows without bound; a value much larger than the step changes
+        means the changes are not decaying.
         """
         r = self.contraction
         if 0.0 <= r < 1.0:
@@ -235,6 +242,8 @@ def convergence_study(
     if data.dtype.kind not in "iufc":
         msg = f"values must be numeric (int, float or complex), got dtype {data.dtype}"
         raise ValueError(msg)
+    # Subtract in float64 or complex128: integer differences wrap or overflow.
+    data = data.astype(np.complex128 if data.dtype.kind == "c" else np.float64)
     if data.ndim < 1 or data.shape[0] != n_levels:
         n_rows = data.shape[0] if data.ndim else 0
         msg = f"values has {n_rows} levels, refinement has {n_levels}"

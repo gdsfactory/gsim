@@ -1371,6 +1371,13 @@ def _fsv_from(where: str, doc: object) -> FSVComparison:
         name: _fsv_measure_from(_join(where, name), d[name], x, x_where, threshold)
         for name in ("gdm", "adm", "fdm")
     }
+    expected_gdm = np.hypot(measures["adm"].pointwise, measures["fdm"].pointwise)
+    if not np.array_equal(measures["gdm"].pointwise, expected_gdm):
+        _fail(
+            _join(_join(where, "gdm"), "pointwise"),
+            "differs from hypot(adm.pointwise, fdm.pointwise); the file was "
+            "edited or is corrupt",
+        )
     return FSVComparison(
         x=_read_only(x),
         adm=measures["adm"],
@@ -1379,6 +1386,30 @@ def _fsv_from(where: str, doc: object) -> FSVComparison:
         breakpoint=breakpoint_,
         threshold=threshold,
     )
+
+
+def _check_triangle(
+    where: str, from_finest: np.ndarray, step_change: np.ndarray
+) -> None:
+    """Check the triangle inequality between consecutive levels and the finest.
+
+    Holds for the max norm when every sample is valid at every level; masked
+    samples can break it, so the caller skips this check for masked studies.
+    """
+    a, b, c = from_finest[:-1], from_finest[1:], step_change
+    slack = 1e-12 * float(max(from_finest.max(), step_change.max()))
+    for i in range(len(c)):
+        if (
+            a[i] > b[i] + c[i] + slack
+            or b[i] > a[i] + c[i] + slack
+            or c[i] > a[i] + b[i] + slack
+        ):
+            _fail(
+                where,
+                f"entries {i} and {i + 1} ({a[i]!r}, {b[i]!r}) and step change "
+                f"{c[i]!r} break the triangle inequality; the file was edited "
+                "or is corrupt",
+            )
 
 
 def _study_from(where: str, doc: object) -> ConvergenceStudy:
@@ -1433,6 +1464,8 @@ def _study_from(where: str, doc: object) -> ConvergenceStudy:
     flat = pointwise.reshape(n - 1, -1)
     if np.isnan(flat).all(axis=1).any():
         _fail(p_where, "has a step with no valid sample")
+    if (flat < 0.0).any():
+        _fail(p_where, "must be non-negative")
     expected = np.nanmax(flat, axis=1)
     if not np.array_equal(step_change, expected):
         bad = int(np.argmax(step_change != expected))
@@ -1442,6 +1475,16 @@ def _study_from(where: str, doc: object) -> ConvergenceStudy:
             f"pointwise_step_change ({expected[bad]!r}); the file was edited or "
             "is corrupt",
         )
+    if (from_finest < 0.0).any():
+        _fail(from_finest_where, "must be non-negative")
+    if from_finest[-2] != step_change[-1]:
+        _fail(
+            from_finest_where,
+            f"entry {n - 2} ({from_finest[-2]!r}) must equal the last step "
+            f"change ({step_change[-1]!r}); the file was edited or is corrupt",
+        )
+    if not np.isnan(flat).any():
+        _check_triangle(from_finest_where, from_finest, step_change)
     level_where = _join(where, "converged_level")
     stored = d["converged_level"]
     if stored is not None:
@@ -1602,8 +1645,17 @@ def write_validation_record(
     cannot disagree with it. On reading, the stored summaries that can be
     derived must equal a recomputation exactly, or the read fails: ``mean``,
     ``histogram``, ``grade`` and ``spread`` of each measure from ``pointwise``
-    and ``threshold``; ``step_change`` from ``pointwise_step_change``; and
-    ``converged_level`` from ``change_from_finest`` and ``tol``.
+    and ``threshold``; the GDM ``pointwise`` from ``hypot`` of the ADM and FDM
+    ``pointwise``; ``step_change`` from ``pointwise_step_change``; and
+    ``converged_level`` from ``change_from_finest`` and ``tol``. Entries of
+    ``change_from_finest`` must be non-negative, the next to last must equal
+    the last ``step_change``, and, when no sample is masked, each level, the
+    next one and the finest must satisfy the triangle inequality.
+
+    **A record is self-attested.** These checks catch edits that make a file
+    disagree with itself, not a consistent set of invented numbers. Only the
+    reference digest ties a record to data: recompute it with
+    :func:`reference_digest` from the reference data you hold.
 
     **Suffix.** ``.json`` is appended when the path does not end in it, so a
     dotted stem such as ``run.2026-12`` is kept whole.
