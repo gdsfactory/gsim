@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import Field
 
+from gsim.palace._margins import as_margin_pair
 from gsim.palace.base import _PalaceSimBase
 from gsim.palace.inductance import InductanceMatrix, load_inductance
 from gsim.palace.models import (
@@ -372,8 +373,10 @@ class MagnetostaticSim(_PalaceSimBase):
         size = self._conductor_size(geometry)
         if size is None:
             return []
+        # A per-side margin pair counts by its smaller side: the closer wall
+        # biases the inductance.
         extents = {
-            key: float(airbox.get(key, 0.0))
+            key: min(as_margin_pair(airbox.get(key, 0.0)))
             for key in ("margin_x", "margin_y", "z_above", "z_below")
         }
         small = {key: value for key, value in extents.items() if value < size}
