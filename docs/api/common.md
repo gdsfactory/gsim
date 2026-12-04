@@ -153,7 +153,8 @@ study.converged, study.converged_level, study.uncertainty
 Limits:
 
 - `converged` means the changes stayed within `tol`, not that they shrink: a steady drift of steps just below `tol`
-  counts as converged. Check `study.contraction` (well below 1 for a decaying change) when that matters.
+  counts as converged. Check `study.contraction` (well below 1 for a decaying change) when that matters;
+  `study.remaining_change_estimate` is `None` when the contraction is within 1e-6 of 1 or above.
 - Every level must be sampled at the same frequencies; the helper does not interpolate. Compare the grids before
   stacking.
 - Refine one knob at a time. FDTD `pml_cells` counts cells, so a smaller `cell_size_nm` at fixed `pml_cells` also thins

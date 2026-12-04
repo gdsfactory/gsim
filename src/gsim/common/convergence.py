@@ -35,6 +35,9 @@ from numpy.typing import ArrayLike
 __all__ = ["ConvergenceStudy", "convergence_study"]
 
 _MIN_LEVELS = 3
+# remaining_change_estimate is None when 1 - r is at most this: the estimate
+# would exceed a million step changes and rests on rounding in r.
+_R_NEAR_ONE = 1e-6
 
 
 def _same_fields(a: Any, b: Any) -> bool:
@@ -139,16 +142,17 @@ class ConvergenceStudy:
 
     @property
     def remaining_change_estimate(self) -> float | None:
-        """``step_change[-1] * r / (1 - r)`` if 0 <= r < 1, else ``None``.
+        """``step_change[-1] * r / (1 - r)`` if 0 <= r < 1 - 1e-6, else ``None``.
 
         Estimates the error left in the finest level; exact for geometric
         changes only. A change is not an error; no extrapolation is applied and
         this is not folded into :attr:`uncertainty`. As r approaches 1 the
         estimate grows without bound; a value much larger than the step changes
-        means the changes are not decaying.
+        means the changes are not decaying. Within 1e-6 of 1, as for a steady
+        drift, the estimate is ``None``.
         """
         r = self.contraction
-        if 0.0 <= r < 1.0:
+        if r >= 0.0 and 1.0 - r > _R_NEAR_ONE:
             return float(self.step_change[-1]) * r / (1.0 - r)
         return None
 
