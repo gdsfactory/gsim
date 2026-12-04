@@ -12,13 +12,15 @@ Currently includes:
 from __future__ import annotations
 
 from gsim import fdtd as fdtd
-from gsim.gcloud import get_status, wait_for_results
+from gsim.gcloud import JobOutcome, get_status, wait_for_outcomes, wait_for_results
 
 __version__ = "0.11.0"
 
 __all__ = [
+    "JobOutcome",
     "__version__",
     "fdtd",
     "get_status",
+    "wait_for_outcomes",
     "wait_for_results",
 ]
