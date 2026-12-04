@@ -5,7 +5,31 @@ Submit simulations, inspect job status, and load results through [`gsim.gcloud`]
 - [`run_simulation`][gsim.gcloud.run_simulation]
 - [`get_status`][gsim.gcloud.get_status]
 - [`wait_for_results`][gsim.gcloud.wait_for_results]
+- [`wait_for_outcomes`][gsim.gcloud.wait_for_outcomes]
+- [`JobOutcome`][gsim.gcloud.JobOutcome]
 - [`RunResult`][gsim.gcloud.RunResult]
+
+## Waiting on a batch of jobs
+
+`wait_for_results(id1, id2, ...)` returns a list of results, but raises if any job
+failed. To get one outcome per job instead, use `wait_for_outcomes()`. It returns a
+`dict` of `JobOutcome` in input order and never raises for a failed job:
+
+```python
+outcomes = gsim.wait_for_outcomes(job_ids, verbose="status")
+for job_id, outcome in outcomes.items():
+    if outcome.error is None:
+        print(job_id, outcome.result_dir)  # outcome.result is the parsed result
+    else:
+        print(job_id, outcome.status, outcome.error)
+```
+
+Each `JobOutcome` has `job_id`, `status` (`"completed"` or `"failed"`), `result`,
+`result_dir` and `error`. For a failed job, `error` holds the failure reason and the
+tail of its log when one could be downloaded. Every completed job is downloaded once;
+if that download (or the result parser) fails, the job keeps status `"completed"`,
+`result` is `None`, and the exception is reported in `error`. `wait_for_results()`
+downloads each job once as well, then raises the error of the first failed job.
 
 ## Sizing metadata
 

@@ -18,6 +18,9 @@ Usage:
     # Multi-job polling:
     results = gcloud.wait_for_results(id1, id2, id3)
 
+    # One outcome per job; a failed job does not hide the others:
+    outcomes = gcloud.wait_for_outcomes(id1, id2, id3)
+
     # Or use solver-specific wrappers:
     from gsim import palace as pa
     result = pa.run_simulation("./sim")
@@ -99,6 +102,7 @@ def _is_forbidden_error(exc: Exception) -> bool:
 
 __all__ = [
     "CloudSimulationNotEnabledError",
+    "JobOutcome",
     "RunResult",
     "check_cache",
     "check_cache_for_dir",
@@ -109,6 +113,7 @@ __all__ = [
     "start",
     "upload",
     "upload_simulation_dir",
+    "wait_for_outcomes",
     "wait_for_results",
 ]
 
@@ -391,6 +396,12 @@ def check_cache_for_dir(input_dir: str | Path, job_type: str) -> tuple[str, str 
     return input_hash, check_cache(job_type, input_hash)
 
 
+def _sim_dir(job, parent_dir: str | Path | None) -> Path:
+    """Return the ``sim-data-{job_name}`` directory for *job*."""
+    root = Path(parent_dir) if parent_dir else Path.cwd()
+    return root / f"sim-data-{job.job_name}"
+
+
 def _download_job(job, parent_dir: str | Path | None, verbose: bool) -> RunResult:
     """Download results from a finished job.
 
@@ -408,8 +419,7 @@ def _download_job(job, parent_dir: str | Path | None, verbose: bool) -> RunResul
     Raises:
         RuntimeError: If the job failed or has a non-zero exit code.
     """
-    root = Path(parent_dir) if parent_dir else Path.cwd()
-    sim_dir = root / f"sim-data-{job.job_name}"
+    sim_dir = _sim_dir(job, parent_dir)
     sim_dir.mkdir(parents=True, exist_ok=True)
 
     # Check status
@@ -604,6 +614,42 @@ def estimate_runtime_seconds(input_dir: str | Path) -> float:
     return 60.0 + 45.0 * max(size_mb, 0.1) ** 0.75
 
 
+@dataclass(frozen=True)
+class JobOutcome:
+    """What happened to one job of a batch passed to :func:`wait_for_outcomes`.
+
+    Attributes:
+        job_id: The job identifier that was waited on.
+        status: ``"completed"`` if the job finished without a failure,
+            ``"failed"`` if it reported a failed status or a non-zero exit
+            code. A completed job whose download or result parsing raised
+            keeps ``"completed"``; the exception is reported in ``error``.
+        result: The parsed result, the same object :func:`wait_for_results`
+            returns for a single job, or ``None`` when there is none.
+        result_dir: The ``sim-data-{job_name}`` directory holding the
+            downloaded files, or ``None`` if nothing was downloaded. For a
+            failed job it holds whatever logs could be fetched.
+        error: ``None`` on success. Otherwise the failure reason and, when
+            available, the tail of the job's log.
+    """
+
+    job_id: str
+    status: Literal["completed", "failed"]
+    result: Any = None
+    result_dir: Path | None = None
+    error: str | None = None
+
+
+def _normalize_job_ids(job_ids: tuple[Any, ...]) -> tuple[str, ...]:
+    """Accept job IDs as varargs or as one list/tuple; require at least one."""
+    if len(job_ids) == 1 and isinstance(job_ids[0], (list, tuple)):
+        job_ids = tuple(job_ids[0])
+
+    if not job_ids:
+        raise ValueError("At least one job_id is required")
+    return tuple(job_ids)
+
+
 def wait_for_results(
     *job_ids: str,
     verbose: Literal["quiet", "status", "full"] = "status",
@@ -621,6 +667,10 @@ def wait_for_results(
     For a single job, returns the parsed result directly.
     For multiple jobs, returns a list of results (same order as input).
 
+    If any job failed, every finished job is still downloaded once, and then
+    the error of the first failed job in input order is raised. Use
+    :func:`wait_for_outcomes` to get one outcome per job instead.
+
     Args:
         *job_ids: One or more job ID strings, or a single list/tuple of IDs.
         verbose: Output mode:
@@ -635,21 +685,152 @@ def wait_for_results(
 
     Returns:
         Parsed result (single job) or list of parsed results (multiple jobs).
+
+    Raises:
+        RuntimeError: If a job failed.
     """
-    # Support both varargs and a single list/tuple
-    if len(job_ids) == 1 and isinstance(job_ids[0], (list, tuple)):
-        job_ids = tuple(job_ids[0])
+    ids = _normalize_job_ids(job_ids)
+    collected = _wait_and_collect(
+        ids,
+        verbose=verbose,
+        parent_dir=parent_dir,
+        poll_interval=poll_interval,
+        estimated_runtime_seconds=estimated_runtime_seconds,
+    )
+    for jid in ids:
+        exc = collected[jid][1]
+        if exc is not None:
+            raise exc
 
-    if not job_ids:
-        raise ValueError("At least one job_id is required")
+    results = [collected[jid][0].result for jid in ids]
+    return results[0] if len(ids) == 1 else results
 
+
+def wait_for_outcomes(
+    *job_ids: str,
+    verbose: Literal["quiet", "status", "full"] = "status",
+    parent_dir: str | Path | None = None,
+    poll_interval: float = 5.0,
+    estimated_runtime_seconds: float | None = None,
+) -> dict[str, JobOutcome]:
+    """Wait for several jobs and report one :class:`JobOutcome` per job.
+
+    Unlike :func:`wait_for_results`, a failed job does not raise and does not
+    hide the jobs that finished: every completed job is downloaded and parsed
+    exactly once, and a failure of any kind (the job itself, its download, or
+    the result parser) is recorded in that job's ``error``.
+
+    Accepts job IDs as positional args or a single list/tuple. A repeated ID
+    is waited on and downloaded once.
+
+    Args:
+        *job_ids: One or more job ID strings, or a single list/tuple of IDs.
+        verbose: Output mode, as in :func:`wait_for_results`.
+        parent_dir: Where to create sim-data directories (default: cwd).
+        poll_interval: Seconds between status polls (default 5.0).
+        estimated_runtime_seconds: Expected solver runtime, excluding queue
+            time, as in :func:`wait_for_results`.
+
+    Returns:
+        Mapping of job ID to :class:`JobOutcome`, in input order.
+
+    Raises:
+        ValueError: If no job ID is given.
+    """
+    ids = _normalize_job_ids(job_ids)
+    collected = _wait_and_collect(
+        ids,
+        verbose=verbose,
+        parent_dir=parent_dir,
+        poll_interval=poll_interval,
+        estimated_runtime_seconds=estimated_runtime_seconds,
+    )
+    return {jid: collected[jid][0] for jid in dict.fromkeys(ids)}
+
+
+def _wait_and_collect(
+    job_ids: tuple[str, ...],
+    *,
+    verbose: Literal["quiet", "status", "full"],
+    parent_dir: str | Path | None,
+    poll_interval: float,
+    estimated_runtime_seconds: float | None,
+) -> dict[str, tuple[JobOutcome, Exception | None]]:
+    """Wait for all jobs, then download and parse each distinct job once.
+
+    Returns each job's outcome together with the exception behind its error,
+    so :func:`wait_for_results` can re-raise it unchanged.
+    """
+    unique_ids = tuple(dict.fromkeys(job_ids))
+    # stacklevel 4 points the warning at the caller of the public wait_*
+    # function: _poll_until_terminal -> here -> wait_* -> caller.
+    jobs, verbose = _poll_until_terminal(
+        unique_ids,
+        verbose=verbose,
+        poll_interval=poll_interval,
+        estimated_runtime_seconds=estimated_runtime_seconds,
+        warn_stacklevel=4,
+    )
+    return {
+        jid: _collect_outcome(jid, jobs[jid], parent_dir, verbose != "quiet")
+        for jid in unique_ids
+    }
+
+
+def _collect_outcome(
+    job_id: str, job: Any, parent_dir: str | Path | None, verbose: bool
+) -> tuple[JobOutcome, Exception | None]:
+    """Download and parse one finished job without letting errors escape."""
+    try:
+        run_result = _download_job(job, parent_dir, verbose)
+    except Exception as exc:
+        if _job_failed(job):
+            # _handle_failed_job's message already carries the reason and the
+            # log tail; the directory holds any logs it managed to fetch.
+            sim_dir = _sim_dir(job, parent_dir)
+            return (
+                JobOutcome(
+                    job_id,
+                    "failed",
+                    result_dir=sim_dir if sim_dir.exists() else None,
+                    error=str(exc),
+                ),
+                exc,
+            )
+        error = f"Download failed: {type(exc).__name__}: {exc}"
+        return JobOutcome(job_id, "completed", error=error), exc
+
+    try:
+        result = _parse_result(job, run_result)
+    except Exception as exc:
+        error = f"Parsing results failed: {type(exc).__name__}: {exc}"
+        outcome = JobOutcome(
+            job_id, "completed", result_dir=run_result.sim_dir, error=error
+        )
+        return outcome, exc
+    return JobOutcome(job_id, "completed", result, run_result.sim_dir), None
+
+
+def _poll_until_terminal(
+    job_ids: tuple[str, ...],
+    *,
+    verbose: Literal["quiet", "status", "full"],
+    poll_interval: float,
+    estimated_runtime_seconds: float | None,
+    warn_stacklevel: int = 2,
+) -> tuple[dict[str, Any], Literal["quiet", "status", "full"]]:
+    """Poll *job_ids* until all are terminal; show status or logs as asked.
+
+    Returns the final job objects and the effective verbosity (``"full"``
+    falls back to ``"status"`` when the SDK cannot stream logs).
+    """
     if verbose == "full" and _get_job_logs_callable() is None:
         import warnings
 
         warnings.warn(
             "Log streaming is not supported by this gdsfactoryplus SDK. "
             "Falling back to verbose='status'.",
-            stacklevel=2,
+            stacklevel=warn_stacklevel,
         )
         verbose = "status"
 
@@ -725,14 +906,7 @@ def wait_for_results(
             shown_progress=shown_progress,
         )
 
-    # Download + parse all
-    results = []
-    for jid in job_ids:
-        job = jobs[jid]
-        run_result = _download_job(job, parent_dir, verbose != "quiet")
-        results.append(_parse_result(job, run_result))
-
-    return results[0] if len(job_ids) == 1 else results
+    return jobs, verbose
 
 
 def _output_mode() -> str:
