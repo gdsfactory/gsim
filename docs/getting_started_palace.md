@@ -244,11 +244,15 @@ for the cap you set with `adaptive_max_samples`.
   orders 3 and 4 likely overestimated. `MGMaxLevels` 1 (no multigrid) is likely underestimated too.
 
 A driven run with one or two frequency samples is estimated as a uniform sweep even when `adaptive_tol` is set, because
-Palace runs a uniform sweep when there are no more samples than the two band ends. The fits come from CPU runs only.
+Palace runs a uniform sweep when there are no more samples than the two band ends. This does not apply when
+`circuit_synthesis=True` is set (`AdaptiveCircuitSynthesis` in `config.json`): Palace keeps the adaptive sweep then, and
+so does the estimate. The fits come from CPU runs only.
 
 **What is not covered.** Without a fit there is no estimate (`estimate.available` is `False` and `estimate.reason` says
 why): electrostatic and magnetostatic runs, driven runs with an iterative linear solver, STRUMPACK, and
-every other solver (Meep, FDTD). `Default` as the linear solver is read as SuperLU, as it resolved in the logged runs.
+every other solver (Meep, FDTD). Boundary mode is in this list too: the data holds a boundary-mode fit, but the
+workflow has no DOF count for a 2-D mesh yet (it has no tetrahedra), so `BoundaryModeSim.estimate_resources()` returns
+`available=False`. `Default` as the linear solver is read as SuperLU, as it resolved in the logged runs.
 The data holds no failed run, so it cannot show where a machine runs out of memory, and it mixes several Palace builds
 and machine sizes. The number of unknowns is the count before Palace's own preprocessing; it has not been compared with
 the count Palace reports for the same mesh.

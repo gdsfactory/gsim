@@ -444,9 +444,12 @@ def estimate_from_inputs(
             solver == "driven_adaptive"
             and sweep_points is not None
             and sweep_points <= _PALACE_PROM_INDICES
+            and not driven.get("AdaptiveCircuitSynthesis")
         ):
             # Palace reverts to a uniform sweep when there are no more samples
-            # than the PROM starts from (the two ends of the band).
+            # than the PROM starts from (the two ends of the band). It does not
+            # when AdaptiveCircuitSynthesis is on, which needs the adaptive
+            # sweep (set_driven writes the key only for adaptive_tol > 0).
             solver = "driven_uniform"
             notes.append(
                 f"the sweep has {sweep_points} frequency sample(s), no more than "

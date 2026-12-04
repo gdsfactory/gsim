@@ -229,6 +229,18 @@ def test_adaptive_sweep_with_at_most_two_samples_is_a_uniform_run(freqs, solver,
         assert not any("not known before the run" in n for n in est.notes)
 
 
+@pytest.mark.parametrize("freqs", [[5.0], [1.0, 2.0]])
+def test_short_adaptive_sweep_with_circuit_synthesis_stays_adaptive(freqs):
+    config = _driven_config(adaptive=True)
+    config["Solver"]["Driven"]["Samples"] = [{"Type": "List", "Freq": freqs}]
+    config["Solver"]["Driven"]["AdaptiveCircuitSynthesis"] = True
+    est = _estimate(config, dofs=1000)
+
+    assert est.solver == "driven_adaptive"
+    assert not any("reverts to a uniform sweep" in n for n in est.notes)
+    assert any("not known before the run" in n for n in est.notes)
+
+
 def test_adaptive_sweep_of_unreadable_size_stays_adaptive():
     config = _driven_config(adaptive=True)
     config["Solver"]["Driven"]["Samples"] = [{"Type": "Surprise"}]
