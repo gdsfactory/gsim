@@ -1324,6 +1324,32 @@ def test_zero_uncertainty_breaks_the_triangle_inequality():
     _refused(doc, r"convergence\[0\]\.study\.change_from_finest", "triangle")
 
 
+def test_zero_uncertainty_is_refused_with_masked_samples(tmp_path):
+    # The fixture study masks sample 0 at level 1, so the triangle check is
+    # skipped; the samples valid from level 1 to the finest still bound the
+    # change from below (0.05625 here).
+    doc = _doc()
+    assert doc["convergence"][0]["study"]["converged_level"] == 1
+    assert None in doc["convergence"][0]["study"]["pointwise_step_change"][0]
+    _fails(
+        tmp_path,
+        lambda d: d["convergence"][0]["study"]["change_from_finest"].__setitem__(
+            1, 0.0
+        ),
+        r"convergence\[0\]\.study\.change_from_finest",
+        "entry 1",
+        "least change from the finest",
+    )
+
+
+def test_masked_change_from_finest_is_only_bounded_below():
+    # Masked samples allow a change from the finest anywhere above the bound;
+    # the check must not refuse such a value.
+    doc = _doc()
+    doc["convergence"][0]["study"]["change_from_finest"][1] = 0.06
+    assert ValidationRecord.from_dict(doc).to_dict() == doc
+
+
 @pytest.mark.parametrize("index", [0, 1])
 def test_inflated_change_from_finest_breaks_the_triangle_inequality(index):
     doc = _unmasked_doc()
