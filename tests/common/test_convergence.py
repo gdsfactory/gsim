@@ -175,6 +175,22 @@ class TestInputs:
         s = convergence_study([1, 2, 3, 4], [0.0, 0.009, 0.018, 0.027], tol=0.01)
         assert s.converged
         assert s.contraction == pytest.approx(1.0, rel=1e-12)
+        assert s.remaining_change_estimate is None
+
+    def test_drift_with_contraction_rounded_below_one_has_no_estimate(self):
+        # Equal steps of 0.1 give r = 1 - 2e-16; r / (1 - r) would be ~4e15.
+        s = convergence_study([1, 2, 3, 4], [0.0, 0.1, 0.2, 0.3], tol=0.2)
+        assert 0.0 < 1.0 - s.contraction < 1e-15
+        assert s.remaining_change_estimate is None
+
+    @pytest.mark.parametrize(("gap", "has_estimate"), [(1e-7, False), (1e-5, True)])
+    def test_estimate_cutoff_near_one(self, gap, has_estimate):
+        s = convergence_study([1, 2, 3], [0.0, 1.0, 2.0 - gap], tol=2.0)
+        estimate = s.remaining_change_estimate
+        assert (estimate is not None) == has_estimate
+        if has_estimate:
+            r = s.contraction
+            assert estimate == pytest.approx((1.0 - gap) * r / (1.0 - r))
 
 
 class TestDegenerateRatios:
