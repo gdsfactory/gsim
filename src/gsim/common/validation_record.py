@@ -1412,6 +1412,34 @@ def _check_triangle(
             )
 
 
+def _check_chain_bound(where: str, from_finest: np.ndarray, flat: np.ndarray) -> None:
+    """Check each change from the finest against a bound from the step changes.
+
+    A sample valid at every level from k to the finest moves by the step
+    changes ``p_k, ..., p_{n-2}`` on its way to the finest level, so by the
+    reverse triangle inequality its change from the finest is at least
+    ``2 max_j p_j - sum_j p_j``. ``change_from_finest[k]`` is a maximum over a
+    superset of those samples, so it must reach the largest bound. Unlike
+    :func:`_check_triangle` this holds with masked samples.
+    """
+    n_steps = flat.shape[0]
+    slack = 1e-12 * float(max(from_finest.max(), n_steps * np.nanmax(flat)))
+    for k in range(n_steps - 1):
+        chain = flat[k:]
+        complete = ~np.isnan(chain).any(axis=0)
+        if not complete.any():
+            continue
+        c = chain[:, complete]
+        bound = float(np.max(2.0 * c.max(axis=0) - c.sum(axis=0)))
+        if from_finest[k] < bound - slack:
+            _fail(
+                where,
+                f"entry {k} ({float(from_finest[k])!r}) is below {bound!r}, the least "
+                "change from the finest implied by pointwise_step_change; the "
+                "file was edited or is corrupt",
+            )
+
+
 def _study_from(where: str, doc: object) -> ConvergenceStudy:
     """Rebuild a convergence study and check its derived fields."""
     d = _take(
@@ -1485,6 +1513,7 @@ def _study_from(where: str, doc: object) -> ConvergenceStudy:
         )
     if not np.isnan(flat).any():
         _check_triangle(from_finest_where, from_finest, step_change)
+    _check_chain_bound(from_finest_where, from_finest, flat)
     level_where = _join(where, "converged_level")
     stored = d["converged_level"]
     if stored is not None:
@@ -1650,7 +1679,9 @@ def write_validation_record(
     ``converged_level`` from ``change_from_finest`` and ``tol``. Entries of
     ``change_from_finest`` must be non-negative, the next to last must equal
     the last ``step_change``, and, when no sample is masked, each level, the
-    next one and the finest must satisfy the triangle inequality.
+    next one and the finest must satisfy the triangle inequality. With or
+    without masked samples, each entry must be at least the change implied by
+    the step changes of the samples valid from that level to the finest.
 
     **A record is self-attested.** These checks catch edits that make a file
     disagree with itself, not a consistent set of invented numbers. Only the
