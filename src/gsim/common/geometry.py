@@ -7,9 +7,18 @@ with computed properties useful for simulation setup.
 from __future__ import annotations
 
 from functools import cached_property
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class PortZBounds(BaseModel):
+    """Fit the Z window around guided ports with equal clearance on both sides."""
+
+    model_config = ConfigDict(allow_inf_nan=False, extra="forbid", frozen=True)
+
+    mode: Literal["ports"] = "ports"
+    margin_um: float = Field(ge=0)
 
 
 class Geometry(BaseModel):

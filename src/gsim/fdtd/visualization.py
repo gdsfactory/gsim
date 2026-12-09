@@ -109,7 +109,7 @@ class VisualizationMixin(RuntimeConfigMixin):
                 geometry_tolerance_nm=self.geometry.geometry_tolerance_nm,
                 x_bounds=self.domain.x_bounds,
                 y_bounds=self.domain.y_bounds,
-                z_bounds=self.domain.z_bounds,
+                z_bounds=self.domain.explicit_z_bounds,
                 clip_geometry=self.domain.clip_geometry,
             )
             return plot_mesh_slice(
@@ -361,7 +361,11 @@ class VisualizationMixin(RuntimeConfigMixin):
         if axis == "z" and port_z_bounds is not None:
             lower_z, upper_z = port_z_bounds
             return (lower_z + upper_z) / 2
-        explicit_bounds = getattr(self.domain, f"{axis}_bounds")
+        explicit_bounds = (
+            self.domain.explicit_z_bounds
+            if axis == "z"
+            else getattr(self.domain, f"{axis}_bounds")
+        )
         lower, upper = getattr(resolved, "layout_bounds", None) or resolved.bounds
         clipped_axes = getattr(resolved, "clipped_layers", {}).values()
         if (

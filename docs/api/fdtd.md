@@ -264,21 +264,27 @@ sim.domain(
 
 ### Port-based Z sizing
 
-Set `port_z_margin_um` to fit the physical Z domain to the lowest and
+Use `PortZBounds` to fit the physical Z domain to the lowest and
 highest edges of the guided port cross-sections, with the same clearance
-on both sides. The setting is optional and defaults to `None`.
-Explicit `z_bounds` or `padding_z` take precedence.
+on both sides.
 
 ```python
-sim.domain(port_z_margin_um=1.5)
+from gsim import fdtd
+
+sim.domain(z_bounds=fdtd.PortZBounds(margin_um=1.5))
 sim.geometry(component=component)
 ```
 
+Choose a numeric `(lower, upper)` tuple for a fixed Z window or `None`
+for the default Z sizing. Use `padding_z` only when `z_bounds` is unset.
+Saved domain settings represent a port-based window as
+`{"mode": "ports", "margin_um": 1.5}` for `z_bounds`.
+
 The inferred window clips material geometry in Z before material-card lookup.
-The margin setting enables this clipping independently of the legacy clipping
-switch. Use explicit Z bounds for layouts with free-space ports or without
-guided ports, or when the domain needs to include material beyond the port
-cross-sections. The solver adds PML outside the inferred physical bounds.
+Selecting `PortZBounds` enables Z clipping. Use explicit Z bounds for layouts
+with free-space ports or without guided ports, or when the domain needs to
+include material beyond the port cross-sections. The solver adds PML outside
+the inferred physical bounds.
 
 ## Background default in 0.10.0
 
