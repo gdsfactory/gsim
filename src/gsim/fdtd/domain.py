@@ -10,7 +10,7 @@ import pydantic
 
 from gsim.common.materials import canonical_material_name
 from gsim.common.pdk import ResolvedPassivePcell
-from gsim.fdtd.mesh_geometry import UM_TO_NM
+from gsim.fdtd.mesh_geometry import GEOMETRY_TOLERANCE_NM, UM_TO_NM
 from gsim.fdtd.models import FDTDGeometryError
 
 Padding = float | tuple[float, float]
@@ -82,9 +82,28 @@ def background_bounds_nm(
         if axis_padding[axis] is None and axis in port_axes:
             padding_sides[axis] = (0.0, 0.0)
 
+    final_bounds = [
+        *(lower[axis] - padding_sides[axis][0] for axis in range(3)),
+        *(upper[axis] + padding_sides[axis][1] for axis in range(3)),
+    ]
+    stack = resolved.layer_stack.layers
+    has_blankets = any(
+        getattr(stack.get(key), "background", False) for key in resolved.layers
+    )
+    patterned_bounds = (
+        [
+            layer.geometry.bounds
+            for key, layer in resolved.layers.items()
+            if not getattr(stack.get(key), "background", False)
+        ]
+        if guided_ports and has_blankets
+        else []
+    )
+    tolerance_um = GEOMETRY_TOLERANCE_NM / UM_TO_NM
     for port in guided_ports:
         axis = next(index for index, value in enumerate(port.normal) if value)
-        side = 0 if port.normal[axis] < 0 else 1
+        normal = port.normal[axis]
+        side = 0 if normal < 0 else 1
         if axis_padding[axis] is not None and padding_sides[axis][side] > 0:
             axis_name = "xyz"[axis]
             direction = "-" if side == 0 else "+"
@@ -93,11 +112,23 @@ def background_bounds_nm(
                 f"side containing guided port {port.name!r}; waveguide extensions "
                 "are not supported. Set that side's padding to 0."
             )
+        face = axis + 3 * side
+        coordinate = port.center[axis]
+        if (
+            patterned_bounds
+            and axis_padding[axis] is None
+            and explicit_bounds[axis] is None
+            and normal * (final_bounds[face] - coordinate) > tolerance_um
+        ):
+            # Native blanket films initially fill the raw layout bounding box,
+            # including annotation layers. Use the port plane only if all
+            # patterned material already ends at or inside that plane.
+            edge = (min, max)[side](
+                bounds[axis + 2 * side] for bounds in patterned_bounds
+            )
+            if abs(edge - coordinate) <= tolerance_um:
+                final_bounds[face] = coordinate
 
-    final_bounds = [
-        *(lower[axis] - padding_sides[axis][0] for axis in range(3)),
-        *(upper[axis] + padding_sides[axis][1] for axis in range(3)),
-    ]
     if padding_z is None and z_bounds is None:
         background_z_bounds = []
         material_context = (

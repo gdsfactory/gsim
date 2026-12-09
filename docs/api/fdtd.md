@@ -230,7 +230,10 @@ sim.domain(
 Explicit axis padding is measured from the resolved geometry bounds. Without
 `padding_z`, automatic Z sizing uses the PDK background stack when present,
 otherwise the shared padding. The shared fallback retains automatic guided-port
-alignment. Explicit axis padding must be zero on a side containing a guided
+alignment. If a blanket film extends past an automatic guided-port face and
+the port lies on the patterned geometry's edge, the film fills up to the port
+plane. Layout annotations can therefore extend past that face without moving
+it. Explicit axis padding must be zero on a side containing a guided
 port: waveguide extensions into padding are not currently supported, and a
 nonzero value on that side raises an error. For a bend with an input on the
 negative X face and an output on the positive Y face, use
