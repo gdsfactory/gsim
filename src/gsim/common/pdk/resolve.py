@@ -11,6 +11,7 @@ import gdsfactory as gf
 from pdk_schema import MaterialCard
 from shapely import box
 
+from gsim.common.geometry import PortZBounds
 from gsim.common.materials import (
     MaterialResolutionError,
     canonical_material_name,
@@ -227,8 +228,6 @@ def _guided_port_z_bounds(
     ports: Mapping[str, ResolvedPort], margin_um: float
 ) -> tuple[float, float]:
     """Enclose complete guided cross-sections with clearance on both sides."""
-    if not isfinite(margin_um) or margin_um < 0:
-        raise ValueError("The port Z margin must be finite and nonnegative.")
     edges = [port.z_bounds for port in ports.values() if not port.is_vertical]
     bounds = [edge for edge in edges if edge is not None]
     if not bounds or len(bounds) != len(ports):
@@ -249,10 +248,9 @@ def resolve_passive_pcell(
     settings: Mapping[str, Any] | None = None,
     wavelength_um: float = 1.55,
     port_layer_map: Mapping[tuple[int, int], str | tuple[str, ...]] | None = None,
-    z_bounds: tuple[float, float] | None = None,
+    z_bounds: tuple[float, float] | PortZBounds | None = None,
     x_bounds: tuple[float, float] | None = None,
     y_bounds: tuple[float, float] | None = None,
-    port_z_margin_um: float | None = None,
 ) -> ResolvedPassivePcell:
     """Resolve a passive component, fabrication stack, materials, and ports.
 
@@ -273,8 +271,8 @@ def resolve_passive_pcell(
     lookup. Blanket films fill the requested XY bounds, retaining their exclusion
     masks. Intersecting layers retain their original extrusion profiles; the
     backend clips their solids. Contiguous bands of the same material at an
-    unmapped port contribute to its complete cross-section. A port Z margin
-    derives a vertical window before material lookup when Z bounds are omitted.
+    unmapped port contribute to its complete cross-section. A PortZBounds
+    value derives the vertical window from the resolved port heights.
     """
     pdk_object, pdk_or_module = _resolve_pdk(pdk)
     resolved_component = _resolve_component(pdk_object, component, settings)
@@ -288,8 +286,14 @@ def resolve_passive_pcell(
             f"Could not evaluate derived layers: {error}"
         ) from error
     clipped_layers: dict[str, tuple[str, ...]] = {}
+    explicit_z_bounds = None if isinstance(z_bounds, PortZBounds) else z_bounds
     layers = _resolved_layers(
-        resolved_component, layer_stack, z_bounds, x_bounds, y_bounds, clipped_layers
+        resolved_component,
+        layer_stack,
+        explicit_z_bounds,
+        x_bounds,
+        y_bounds,
+        clipped_layers,
     )
     project_cards = _resolve_project_cards(pdk_object, pdk_or_module)
     layers = {
@@ -304,12 +308,12 @@ def resolve_passive_pcell(
     }
     ports = None
     port_z_bounds = None
-    if port_z_margin_um is not None and z_bounds is None:
+    if isinstance(z_bounds, PortZBounds):
         # All guiding bands are retained by a window enclosing the port heights.
         ports = _resolved_ports(
             resolved_component, layers, port_layer_map or {}, pdk=pdk_object
         )
-        port_z_bounds = _guided_port_z_bounds(ports, port_z_margin_um)
+        port_z_bounds = _guided_port_z_bounds(ports, z_bounds.margin_um)
         lower, upper = port_z_bounds
         retained_layers = {}
         for key, layer in layers.items():
@@ -342,7 +346,11 @@ def resolve_passive_pcell(
             ) from error
     if ports is None:
         ports = _resolved_ports(
-            resolved_component, layers, port_layer_map or {}, z_bounds, pdk=pdk_object
+            resolved_component,
+            layers,
+            port_layer_map or {},
+            explicit_z_bounds,
+            pdk=pdk_object,
         )
     return ResolvedPassivePcell(
         component=resolved_component,

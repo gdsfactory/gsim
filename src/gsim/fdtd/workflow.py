@@ -325,7 +325,7 @@ class Simulation(CloudJobMixin, VisualizationMixin):
             if z_um is None:
                 low, high = resolved.bounds[0][2], resolved.bounds[1][2]
                 z_bounds = (
-                    self.domain.z_bounds if self.domain.clip_geometry else None
+                    self.domain.explicit_z_bounds if self.domain.clip_geometry else None
                 ) or resolved.port_z_bounds
                 if z_bounds is not None:
                     low = max(low, z_bounds[0])
@@ -493,7 +493,7 @@ class Simulation(CloudJobMixin, VisualizationMixin):
             geometry_tolerance_nm=self.geometry.geometry_tolerance_nm,
             x_bounds=self.domain.x_bounds,
             y_bounds=self.domain.y_bounds,
-            z_bounds=self.domain.z_bounds,
+            z_bounds=self.domain.explicit_z_bounds,
             clip_geometry=self.domain.clip_geometry,
         )
         config = self._config(manifest, material_snapshots)

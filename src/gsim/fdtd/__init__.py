@@ -15,6 +15,7 @@ from gsim.fdtd.api import (
     Monitors,
     PlaneMonitor,
     PortSource,
+    PortZBounds,
     Solver,
 )
 from gsim.fdtd.config import FDTDConfig
@@ -85,6 +86,7 @@ __all__ = [
     "PlaneMonitorResult",
     "PortOutputResults",
     "PortSource",
+    "PortZBounds",
     "SParameterResults",
     "Simulation",
     "SimulationArtifacts",

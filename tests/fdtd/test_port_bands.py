@@ -89,7 +89,7 @@ def test_port_z_margin_spans_every_guide_and_crops_blanket_films(
 
     simulation = fdtd.Simulation(pdk=module)
     simulation.source(port="o1")
-    simulation.domain(port_z_margin_um=0.25)
+    simulation.domain(z_bounds=fdtd.PortZBounds(margin_um=0.25))
     with pytest.warns(
         fdtd.GeometryClippingWarning, match=r"Port-based Z bounds.*upper_film"
     ):
@@ -108,7 +108,7 @@ def test_port_z_margin_spans_every_guide_and_crops_blanket_films(
     assert {"port_o1", "port_o3", "cladding"} <= mesh.field_data.keys()
     assert "upper_film" not in mesh.field_data
     assert _area(_port_vertices(artifacts)) == pytest.approx(600 * 300)
-    assert simulation.domain.z_bounds is None
+    assert simulation.domain.z_bounds == fdtd.PortZBounds(margin_um=0.25)
 
     def preview(mesh_path, manifest, *_args, position_um, **_kwargs):
         assert mesh_path.is_file()
@@ -135,9 +135,9 @@ def test_port_z_margin_preserves_native_and_explicit_controls(
     module, component = band_stack
     simulation = fdtd.Simulation(pdk=module)
     simulation.source(port="o1")
-    if controls:
-        simulation.domain(port_z_margin_um=0.1, **controls)
+    simulation.domain(z_bounds=fdtd.PortZBounds(margin_um=0.1))
     simulation.geometry(component, mesh_size_nm=700)
+    simulation.domain(**({"z_bounds": None} | controls))
     config = json.loads(simulation.write(tmp_path).config_path.read_text())
     bounds = config["grid"]["non_pml_bounds"]
     assert (bounds["min"][2], bounds["max"][2]) == pytest.approx(expected_z)
@@ -147,7 +147,7 @@ def test_port_z_margin_does_not_enable_xy_clipping(tmp_path, band_stack):
     module, component = band_stack
     simulation = fdtd.Simulation(pdk=module)
     simulation.source(port="o1")
-    simulation.domain(port_z_margin_um=0.2, y_bounds=(-0.1, 0.1))
+    simulation.domain(z_bounds=fdtd.PortZBounds(margin_um=0.2), y_bounds=(-0.1, 0.1))
     simulation.geometry(component, mesh_size_nm=700)
     with pytest.raises(fdtd.FDTDGeometryError, match=r"domain\.y_bounds.*must contain"):
         simulation.write(tmp_path)
@@ -158,7 +158,7 @@ def test_port_z_margin_rejects_a_source_outside_the_window(tmp_path, band_stack)
     simulation = fdtd.Simulation(
         pdk=module,
         source=fdtd.DipoleSource(position_um=(1, 0, 0.6), current_axis="z"),
-        domain=fdtd.Domain(port_z_margin_um=0.1),
+        domain=fdtd.Domain(z_bounds=fdtd.PortZBounds(margin_um=0.1)),
     )
     simulation.geometry(component, mesh_size_nm=700)
     with pytest.raises(fdtd.FDTDConfigError, match="Dipole source z-extent"):
@@ -170,7 +170,7 @@ def test_port_z_margin_rejects_a_source_outside_the_window(tmp_path, band_stack)
 def test_port_z_margin_requires_guided_ports(band_stack, free_space):
     module, component = band_stack
     simulation = fdtd.Simulation(pdk=module)
-    simulation.domain(port_z_margin_um=0.2)
+    simulation.domain(z_bounds=fdtd.PortZBounds(margin_um=0.2))
     if free_space:
         component = module.PDK.get_component("vertical_coupler")
     else:
@@ -179,15 +179,31 @@ def test_port_z_margin_requires_guided_ports(band_stack, free_space):
         simulation.geometry(component)
 
 
-def test_port_z_margin_round_trips_without_changing_default_serialization():
+def test_port_z_bounds_round_trips_as_tagged_settings():
     domain = fdtd.Domain()
+    assert domain.model_dump()["z_bounds"] is None
+    bounds = fdtd.PortZBounds(margin_um=0)
+    domain(z_bounds=bounds)
     settings = domain.model_dump()
-    assert "port_z_margin_um" not in settings
-    domain(port_z_margin_um=0)
-    assert fdtd.Domain.model_validate(domain.model_dump()).port_z_margin_um == 0
-    with pytest.raises(ValidationError):
-        domain(port_z_margin_um=-1)
-    assert domain.port_z_margin_um == 0
+    assert settings["z_bounds"] == {"mode": "ports", "margin_um": 0}
+    assert fdtd.Domain.model_validate(settings).z_bounds == bounds
+
+
+def test_port_z_bounds_rejects_competing_padding():
+    bounds = fdtd.PortZBounds(margin_um=0.25)
+    domain = fdtd.Domain(z_bounds=bounds)
+    with pytest.raises(
+        ValidationError, match=r"Choose domain\.z_bounds or domain\.padding_z"
+    ):
+        domain(padding_z=0.1)
+    assert domain.z_bounds == bounds
+    assert domain.padding_z is None
+
+
+@pytest.mark.parametrize("margin_um", [-1, float("inf")])
+def test_port_z_bounds_rejects_invalid_clearance(margin_um):
+    with pytest.raises(ValidationError, match="margin_um"):
+        fdtd.PortZBounds(margin_um=margin_um)
 
 
 @pytest.mark.parametrize("reverse_extrusion", [False, True])

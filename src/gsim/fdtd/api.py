@@ -19,6 +19,7 @@ from pydantic import (
 )
 
 from gsim.common.config import MutableModel as _MutableModel
+from gsim.common.geometry import PortZBounds
 from gsim.fdtd.domain import Padding, padding_pair, warn_legacy_clipping
 from gsim.fdtd.field_requests import Fields
 from gsim.fdtd.mode_selection import ModeSelection
@@ -368,15 +369,15 @@ class Domain(_FiniteModel):
         default=None,
         description="Optional physical Y-domain bounds in micrometers.",
     )
-    z_bounds: tuple[float, float] | None = Field(
+    z_bounds: tuple[float, float] | PortZBounds | None = Field(
         default=None,
-        description="Optional physical Z-domain bounds in micrometers.",
+        description="Physical Z bounds in micrometers or a port-based window.",
     )
-    port_z_margin_um: float | None = Field(
-        default=None,
-        ge=0,
-        description="Opt-in clearance above and below the guided port cross-sections.",
-    )
+
+    @property
+    def explicit_z_bounds(self) -> tuple[float, float] | None:
+        """Return the numeric Z bounds when a fixed window was supplied."""
+        return self.z_bounds if isinstance(self.z_bounds, tuple) else None
 
     @field_validator("clip_geometry", mode="before")
     @classmethod
@@ -403,9 +404,8 @@ class Domain(_FiniteModel):
         """Retain explicit switches without inventing one in default round trips."""
         # An unannotated return preserves the model's serialization JSON schema.
         data = handler(self)
-        for name in ("clip_geometry", "port_z_margin_um"):
-            if name not in self.model_fields_set:
-                data.pop(name, None)
+        if "clip_geometry" not in self.model_fields_set:
+            data.pop("clip_geometry", None)
         return data
 
     @field_validator("padding", "padding_x", "padding_y", "padding_z")
@@ -419,11 +419,11 @@ class Domain(_FiniteModel):
     @field_validator("x_bounds", "y_bounds", "z_bounds")
     @classmethod
     def validate_axis_bounds(
-        cls, value: tuple[float, float] | None
-    ) -> tuple[float, float] | None:
+        cls, value: tuple[float, float] | PortZBounds | None
+    ) -> tuple[float, float] | PortZBounds | None:
         """Require finite, strictly ordered explicit domain bounds."""
-        if value is None:
-            return None
+        if value is None or isinstance(value, PortZBounds):
+            return value
         lower, upper = value
         if not isfinite(lower) or not isfinite(upper):
             raise ValueError("domain bounds must be finite")
@@ -487,6 +487,7 @@ __all__ = [
     "Monitors",
     "PlaneMonitor",
     "PortSource",
+    "PortZBounds",
     "SignedAxis",
     "Solver",
     "Source",

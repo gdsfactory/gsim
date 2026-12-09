@@ -24,7 +24,7 @@ def warn_geometry_clipping(
         repr(geometry.settings),
         domain.x_bounds,
         domain.y_bounds,
-        domain.z_bounds or resolved.port_z_bounds,
+        domain.explicit_z_bounds or resolved.port_z_bounds,
         tuple(resolved.clipped_layers.items()),
     )
     if key != previous_key:

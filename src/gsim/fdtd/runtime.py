@@ -95,7 +95,7 @@ class RuntimeConfigMixin:
             padding_z=self.domain.padding_z,
             x_bounds=self.domain.x_bounds,
             y_bounds=self.domain.y_bounds,
-            z_bounds=self.domain.z_bounds,
+            z_bounds=self.domain.explicit_z_bounds,
             clip_geometry=self.domain.clip_geometry,
         )
 
@@ -104,7 +104,7 @@ class RuntimeConfigMixin:
         bounded_axes = (
             self.domain.x_bounds,
             self.domain.y_bounds,
-            self.domain.z_bounds or self.resolved.port_z_bounds,
+            self.domain.explicit_z_bounds or self.resolved.port_z_bounds,
         )
         if all(bounds is None for bounds in bounded_axes):
             return
