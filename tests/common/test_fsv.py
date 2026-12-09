@@ -62,6 +62,32 @@ class TestIdenticalCurves:
             assert (m.grade, m.spread) == (1, 1)
             assert m.mean_category == "Excellent"
 
+    @pytest.mark.parametrize(
+        "value",
+        [0.0, 1.0, 1e308, -np.finfo(float).max, 1e-300, 5e-324],
+        ids=["zero", "one", "1e308", "-max", "1e-300", "smallest-subnormal"],
+    )
+    def test_identical_constant_curves_score_zero_at_any_magnitude(self, value):
+        # Near the float limits the sums, FFT and derivatives would overflow (NaN)
+        # or lose all precision without the common rescaling of both curves.
+        y = np.full(64, value)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            cmp = fsv_comparison(y, y.copy())
+        for m in measures(cmp):
+            assert np.all(m.pointwise == 0.0)
+            np.testing.assert_array_equal(m.histogram, [1, 0, 0, 0, 0, 0])
+            assert (m.grade, m.spread) == (1, 1)
+
+    def test_identical_shaped_curves_at_the_float_maximum_score_zero(self):
+        y, _ = curves()
+        y = y * (np.finfo(float).max / np.max(np.abs(y)))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            cmp = fsv_comparison(y, y.copy())
+        for m in measures(cmp):
+            assert np.all(m.pointwise == 0.0)
+
 
 class TestSymmetryAndInvariance:
     def test_swapping_the_curves_changes_nothing(self):
@@ -93,6 +119,34 @@ class TestSymmetryAndInvariance:
             np.testing.assert_allclose(
                 ms.pointwise, mr.pointwise, rtol=1e-12, atol=1e-12
             )
+
+    @pytest.mark.parametrize(
+        "factor", [1e300, 1e-300, 1e308 / 1.75], ids=["1e300", "1e-300", "near-max"]
+    )
+    def test_scaling_to_the_float_limits_changes_nothing(self, factor):
+        # 1e308 / 1.75 brings the larger peak (about 1.71) close to the float
+        # maximum, where the sum over 201 points overflows unless rescaled.
+        y1, y2 = curves()
+        ref = fsv_comparison(y1, y2)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            scaled = fsv_comparison(factor * y1, factor * y2)
+        assert scaled.breakpoint == ref.breakpoint
+        for mr, ms in zip(measures(ref), measures(scaled), strict=True):
+            np.testing.assert_allclose(
+                ms.pointwise, mr.pointwise, rtol=1e-12, atol=1e-12
+            )
+            assert (ms.grade, ms.spread) == (mr.grade, mr.spread)
+
+    @pytest.mark.parametrize("exponent", [-1000, -10, 10, 1000])
+    def test_a_power_of_two_scaling_gives_bit_identical_scores(self, exponent):
+        # Both curves are rescaled internally by a common power of two, which is
+        # exact, so a power-of-two input scaling changes no bit of the result.
+        y1, y2 = curves()
+        ref = fsv_comparison(y1, y2)
+        scaled = fsv_comparison(np.ldexp(y1, exponent), np.ldexp(y2, exponent))
+        for mr, ms in zip(measures(ref), measures(scaled), strict=True):
+            np.testing.assert_array_equal(ms.pointwise, mr.pointwise)
 
 
 class TestBandSplit:

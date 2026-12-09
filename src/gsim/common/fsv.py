@@ -519,6 +519,25 @@ def _band_split(
     return parts[0], parts[1], i40, b  # type: ignore[return-value]
 
 
+def _common_power_of_two_scale(
+    a: np.ndarray, b: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Scale both curves by one power of two so the larger peak lies in [0.5, 1).
+
+    Every measure is a ratio of values or spectra of both curves, and every
+    zero test is relative, so a common factor leaves the result unchanged. A
+    power of two keeps the scaling exact, so ordinary curves give bit-identical
+    results, while curves near the float limits no longer overflow in the sums,
+    the FFT and the derivatives, or lose precision as subnormals. Two all-zero
+    curves are returned unchanged.
+    """
+    peak = max(float(np.max(np.abs(a))), float(np.max(np.abs(b))))
+    if peak == 0.0:
+        return a, b
+    _, exponent = np.frexp(peak)
+    return np.ldexp(a, -exponent), np.ldexp(b, -exponent)
+
+
 def _derivative(x: np.ndarray, h: int) -> np.ndarray:
     """Plain +-h difference, rescaled by h/d where the window shrinks near the ends."""
     n = len(x)
@@ -662,6 +681,7 @@ def fsv_comparison(
         arrays["y1"], arrays["y2"], arrays.get("x1"), arrays.get("x2")
     )
 
+    a, b = _common_power_of_two_scale(a, b)
     scale = float(np.mean(np.abs(a) + np.abs(b)))
     (dc_a, lo_a, hi_a), (dc_b, lo_b, hi_b), _, breakpoint_bin = _band_split(a, b)
 
