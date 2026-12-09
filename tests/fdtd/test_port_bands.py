@@ -7,8 +7,11 @@ import gdsfactory as gf
 import meshio
 import numpy as np
 import pytest
+from gdsfactory.technology import LayerLevel, LogicalLayer
+from pydantic import ValidationError
 
 from gsim import fdtd
+from gsim.common.pdk import UnsupportedPortError
 
 
 @pytest.fixture
@@ -54,6 +57,137 @@ def _area(vertices):
         ).sum()
         / 2
     )
+
+
+def test_port_z_margin_spans_every_guide_and_crops_blanket_films(
+    tmp_path, band_stack, monkeypatch
+):
+    from gsim.fdtd import slice_viz
+
+    module, component = band_stack
+    levels = module.PDK.layer_stack.layers
+    levels["higher_guide"] = levels["core"].model_copy(
+        update={"layer": LogicalLayer(layer=(3, 0)), "zmin": 0.6, "thickness": 0.2}
+    )
+    component.add_polygon([(0, 0.7), (2, 0.7), (2, 1.3), (0, 1.3)], layer=(3, 0))
+    for name, x, angle in (("o3", 0, 180), ("o4", 2, 0)):
+        component.add_port(
+            name, center=(x, 1), width=0.6, orientation=angle, layer=(3, 0)
+        )
+    for name, material, zmin, thickness in (
+        ("cladding", "SiO2", -1, 3),
+        ("upper_film", "Unmodeled", 3, 1),
+    ):
+        levels[name] = LayerLevel(
+            layer=LogicalLayer(layer=(99, 0)),
+            background=True,
+            material=material,
+            zmin=zmin,
+            thickness=thickness,
+            mesh_order=10,
+        )
+
+    simulation = fdtd.Simulation(pdk=module)
+    simulation.source(port="o1")
+    simulation.domain(port_z_margin_um=0.25)
+    with pytest.warns(
+        fdtd.GeometryClippingWarning, match=r"Port-based Z bounds.*upper_film"
+    ):
+        simulation.geometry(component, mesh_size_nm=700)
+    simulation.add_monitors(xy_name="field_xy", margin_um=0.1)
+    artifacts = simulation.write(tmp_path)
+
+    config = json.loads(artifacts.config_path.read_text())
+    bounds = config["grid"]["non_pml_bounds"]
+    assert (bounds["min"][2], bounds["max"][2]) == pytest.approx((-250, 1050))
+    assert simulation.monitors["field_xy"].center_um[2] == pytest.approx(0.4)
+    mesh = meshio.read(artifacts.mesh_path)
+    assert (mesh.points[:, 2].min(), mesh.points[:, 2].max()) == pytest.approx(
+        (-250, 1050)
+    )
+    assert {"port_o1", "port_o3", "cladding"} <= mesh.field_data.keys()
+    assert "upper_film" not in mesh.field_data
+    assert _area(_port_vertices(artifacts)) == pytest.approx(600 * 300)
+    assert simulation.domain.z_bounds is None
+
+    def preview(mesh_path, manifest, *_args, position_um, **_kwargs):
+        assert mesh_path.is_file()
+        assert (manifest.domain_min_nm[2], manifest.domain_max_nm[2]) == pytest.approx(
+            (-250, 1050)
+        )
+        return position_um
+
+    monkeypatch.setattr(slice_viz, "plot_mesh_slice", preview)
+    assert simulation.plot_2d_static(axis="z") == pytest.approx(0.4)
+
+
+@pytest.mark.parametrize(
+    ("controls", "expected_z"),
+    [
+        ({}, (-1000, 1300)),
+        ({"z_bounds": (-0.2, 0.5)}, (-200, 500)),
+        ({"padding_z": 0.6}, (-600, 900)),
+    ],
+)
+def test_port_z_margin_preserves_native_and_explicit_controls(
+    tmp_path, band_stack, controls, expected_z
+):
+    module, component = band_stack
+    simulation = fdtd.Simulation(pdk=module)
+    simulation.source(port="o1")
+    if controls:
+        simulation.domain(port_z_margin_um=0.1, **controls)
+    simulation.geometry(component, mesh_size_nm=700)
+    config = json.loads(simulation.write(tmp_path).config_path.read_text())
+    bounds = config["grid"]["non_pml_bounds"]
+    assert (bounds["min"][2], bounds["max"][2]) == pytest.approx(expected_z)
+
+
+def test_port_z_margin_does_not_enable_xy_clipping(tmp_path, band_stack):
+    module, component = band_stack
+    simulation = fdtd.Simulation(pdk=module)
+    simulation.source(port="o1")
+    simulation.domain(port_z_margin_um=0.2, y_bounds=(-0.1, 0.1))
+    simulation.geometry(component, mesh_size_nm=700)
+    with pytest.raises(fdtd.FDTDGeometryError, match=r"domain\.y_bounds.*must contain"):
+        simulation.write(tmp_path)
+
+
+def test_port_z_margin_rejects_a_source_outside_the_window(tmp_path, band_stack):
+    module, component = band_stack
+    simulation = fdtd.Simulation(
+        pdk=module,
+        source=fdtd.DipoleSource(position_um=(1, 0, 0.6), current_axis="z"),
+        domain=fdtd.Domain(port_z_margin_um=0.1),
+    )
+    simulation.geometry(component, mesh_size_nm=700)
+    with pytest.raises(fdtd.FDTDConfigError, match="Dipole source z-extent"):
+        simulation.write(tmp_path)
+    assert not (tmp_path / "mesh.msh").exists()
+
+
+@pytest.mark.parametrize("free_space", [False, True], ids=["no-ports", "vertical-port"])
+def test_port_z_margin_requires_guided_ports(band_stack, free_space):
+    module, component = band_stack
+    simulation = fdtd.Simulation(pdk=module)
+    simulation.domain(port_z_margin_um=0.2)
+    if free_space:
+        component = module.PDK.get_component("vertical_coupler")
+    else:
+        component.ports.clear()
+    with pytest.raises(UnsupportedPortError, match="requires guided ports"):
+        simulation.geometry(component)
+
+
+def test_port_z_margin_round_trips_without_changing_default_serialization():
+    domain = fdtd.Domain()
+    settings = domain.model_dump()
+    assert "port_z_margin_um" not in settings
+    domain(port_z_margin_um=0)
+    assert fdtd.Domain.model_validate(domain.model_dump()).port_z_margin_um == 0
+    with pytest.raises(ValidationError):
+        domain(port_z_margin_um=-1)
+    assert domain.port_z_margin_um == 0
 
 
 @pytest.mark.parametrize("reverse_extrusion", [False, True])

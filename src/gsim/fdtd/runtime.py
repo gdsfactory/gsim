@@ -100,13 +100,13 @@ class RuntimeConfigMixin:
         )
 
     def _validate_explicit_domain_contents(self) -> None:
-        """Require source regions and fiber foci to fit explicit axis bounds."""
-        explicit_bounds = (
+        """Require source regions and fiber foci to fit selected axis bounds."""
+        bounded_axes = (
             self.domain.x_bounds,
             self.domain.y_bounds,
-            self.domain.z_bounds,
+            self.domain.z_bounds or self.resolved.port_z_bounds,
         )
-        if all(bounds is None for bounds in explicit_bounds):
+        if all(bounds is None for bounds in bounded_axes):
             return
         domain_bounds_nm = self._background_bounds_nm()
         regions: list[
@@ -153,7 +153,7 @@ class RuntimeConfigMixin:
 
         for label, region_min, region_max in regions:
             for axis, (axis_name, requested_bounds) in enumerate(
-                zip(("x", "y", "z"), explicit_bounds, strict=True)
+                zip(("x", "y", "z"), bounded_axes, strict=True)
             ):
                 if requested_bounds is None:
                     continue

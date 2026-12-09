@@ -102,6 +102,7 @@ class ResolvedPassivePcell:
     pdk_module: Any | None = None
     layout_bounds: Bounds3D | None = None
     clipped_layers: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    port_z_bounds: tuple[float, float] | None = None
 
 
 __all__ = [

@@ -130,27 +130,31 @@ def background_bounds_nm(
                 final_bounds[face] = coordinate
 
     if padding_z is None and z_bounds is None:
-        background_z_bounds = []
-        material_context = (
-            resolved.pdk_module if resolved.pdk_module is not None else resolved.pdk
-        )
-        background = canonical_material_name(background_material, material_context)
-        for key, level in resolved.layer_stack.layers.items():
-            if (
-                canonical_material_name(level.material, material_context) != background
-                or level.thickness == 0
-            ):
-                continue
-            # Air is already the fill material. An unused undercut declaration
-            # must not expand the physical domain simply because it is named Air.
-            if background == "Air" and key not in resolved.layers:
-                continue
-            z_start = float(level.zmin)
-            z_end = float(level.zmin + level.thickness)
-            background_z_bounds.append((min(z_start, z_end), max(z_start, z_end)))
-        if background_z_bounds:
-            final_bounds[2] = min(lower[2], *(b[0] for b in background_z_bounds))
-            final_bounds[5] = max(upper[2], *(b[1] for b in background_z_bounds))
+        if resolved.port_z_bounds is not None:
+            final_bounds[2], final_bounds[5] = resolved.port_z_bounds
+        else:
+            background_z_bounds = []
+            material_context = (
+                resolved.pdk_module if resolved.pdk_module is not None else resolved.pdk
+            )
+            background = canonical_material_name(background_material, material_context)
+            for key, level in resolved.layer_stack.layers.items():
+                if (
+                    canonical_material_name(level.material, material_context)
+                    != background
+                    or level.thickness == 0
+                ):
+                    continue
+                # Air is already the fill material. An unused undercut declaration
+                # must not expand the physical domain simply because it is named Air.
+                if background == "Air" and key not in resolved.layers:
+                    continue
+                z_start = float(level.zmin)
+                z_end = float(level.zmin + level.thickness)
+                background_z_bounds.append((min(z_start, z_end), max(z_start, z_end)))
+            if background_z_bounds:
+                final_bounds[2] = min(lower[2], *(b[0] for b in background_z_bounds))
+                final_bounds[5] = max(upper[2], *(b[1] for b in background_z_bounds))
 
     for axis, (axis_name, requested_bounds) in enumerate(
         zip(("x", "y", "z"), explicit_bounds, strict=True)

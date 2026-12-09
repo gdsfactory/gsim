@@ -356,11 +356,14 @@ class VisualizationMixin(RuntimeConfigMixin):
         if position_um is not None or self._resolved is None:
             return position_um
         axis_index = {"x": 0, "y": 1, "z": 2}[axis]
+        resolved = self.resolved
+        port_z_bounds = getattr(resolved, "port_z_bounds", None)
+        if axis == "z" and port_z_bounds is not None:
+            lower_z, upper_z = port_z_bounds
+            return (lower_z + upper_z) / 2
         explicit_bounds = getattr(self.domain, f"{axis}_bounds")
-        lower, upper = (
-            getattr(self.resolved, "layout_bounds", None) or self.resolved.bounds
-        )
-        clipped_axes = getattr(self.resolved, "clipped_layers", {}).values()
+        lower, upper = getattr(resolved, "layout_bounds", None) or resolved.bounds
+        clipped_axes = getattr(resolved, "clipped_layers", {}).values()
         if (
             explicit_bounds is not None
             and self.domain.clip_geometry

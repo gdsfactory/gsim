@@ -24,7 +24,7 @@ def warn_geometry_clipping(
         repr(geometry.settings),
         domain.x_bounds,
         domain.y_bounds,
-        domain.z_bounds,
+        domain.z_bounds or resolved.port_z_bounds,
         tuple(resolved.clipped_layers.items()),
     )
     if key != previous_key:
@@ -32,8 +32,13 @@ def warn_geometry_clipping(
             f"{name} ({'/'.join(axes)})"
             for name, axes in resolved.clipped_layers.items()
         )
+        window = (
+            "Port-based Z bounds"
+            if resolved.port_z_bounds is not None
+            else "Explicit domain bounds"
+        )
         warnings.warn(
-            "Explicit domain bounds trim or omit material geometry on "
+            f"{window} trim or omit material geometry on "
             f"layers: {details}. Enlarge the bounds to retain this material.",
             GeometryClippingWarning,
             stacklevel=3,

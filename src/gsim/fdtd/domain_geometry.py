@@ -28,6 +28,11 @@ def resolve_domain_geometry(
         "wavelength_um": wavelength_um,
         "port_layer_map": geometry.port_layer_map,
         "z_bounds": domain.z_bounds if domain.clip_geometry else None,
+        "port_z_margin_um": (
+            domain.port_z_margin_um
+            if domain.z_bounds is None and domain.padding_z is None
+            else None
+        ),
         "x_bounds": domain.x_bounds if domain.clip_geometry else None,
         "y_bounds": domain.y_bounds if domain.clip_geometry else None,
     }
@@ -51,6 +56,8 @@ def resolve_domain_geometry(
     )
     options.update(
         settings=None,
+        port_z_margin_um=None,
+        z_bounds=resolved.port_z_bounds or options["z_bounds"],
         x_bounds=(bounds[0] / UM_TO_NM, bounds[3] / UM_TO_NM),
         y_bounds=(bounds[1] / UM_TO_NM, bounds[4] / UM_TO_NM),
     )
@@ -61,4 +68,6 @@ def resolve_domain_geometry(
         (*resolved.bounds[0][:2], expanded.bounds[0][2]),
         (*resolved.bounds[1][:2], expanded.bounds[1][2]),
     )
-    return replace(expanded, layout_bounds=layout_bounds)
+    return replace(
+        expanded, layout_bounds=layout_bounds, port_z_bounds=resolved.port_z_bounds
+    )
