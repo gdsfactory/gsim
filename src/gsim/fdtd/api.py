@@ -372,6 +372,11 @@ class Domain(_FiniteModel):
         default=None,
         description="Optional physical Z-domain bounds in micrometers.",
     )
+    port_z_margin_um: float | None = Field(
+        default=None,
+        ge=0,
+        description="Opt-in clearance above and below the guided port cross-sections.",
+    )
 
     @field_validator("clip_geometry", mode="before")
     @classmethod
@@ -398,8 +403,9 @@ class Domain(_FiniteModel):
         """Retain explicit switches without inventing one in default round trips."""
         # An unannotated return preserves the model's serialization JSON schema.
         data = handler(self)
-        if "clip_geometry" not in self.model_fields_set:
-            data.pop("clip_geometry", None)
+        for name in ("clip_geometry", "port_z_margin_um"):
+            if name not in self.model_fields_set:
+                data.pop(name, None)
         return data
 
     @field_validator("padding", "padding_x", "padding_y", "padding_z")

@@ -380,7 +380,7 @@ def generate_mesh(
                 tags,
                 background_tag,
                 background_bounds,
-                allow_empty=bool(clip_geometry),
+                allow_empty=bool(clip_geometry) or resolved.port_z_bounds is not None,
             )
             for name, tags in layer_volume_tags.items()
         }
