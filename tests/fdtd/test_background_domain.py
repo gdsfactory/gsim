@@ -141,6 +141,38 @@ def test_default_slice_stays_at_layout_midpoint_with_asymmetric_padding(
     assert positions == pytest.approx([0, 0.3])
 
 
+@pytest.mark.parametrize("patterned", [False, True], ids=["marker", "material"])
+def test_only_blanket_overhang_can_be_ignored_at_guided_faces(
+    tmp_path, fdtd_pdk_module, patterned
+):
+    module = fdtd_pdk_module
+    module.PDK.layer_stack.layers["buried_oxide"].background = True
+    component = module.PDK.get_component("straight").copy()
+    layer = (2, 0) if patterned else (9, 0)
+    component.add_polygon(
+        [(-0.2, -0.1), (2.2, -0.1), (2.2, 0.1), (-0.2, 0.1)], layer=layer
+    )
+    simulation = fdtd.Simulation(pdk=module)
+    simulation.source(port="o1")
+    simulation.geometry(component, mesh_size_nm=700)
+
+    if patterned:
+        with pytest.raises(
+            fdtd.FDTDGeometryError, match="not on the background domain face"
+        ):
+            simulation.write(tmp_path)
+        return
+
+    artifacts = simulation.write(tmp_path)
+    config = json.loads(artifacts.config_path.read_text())
+    mesh = meshio.read(artifacts.mesh_path)
+    bounds = config["grid"]["non_pml_bounds"]
+    assert (bounds["min"][0], bounds["max"][0]) == pytest.approx((0, 2000))
+    oxide = _group_points(mesh, "buried_oxide")
+    assert (oxide[:, 0].min(), oxide[:, 0].max()) == pytest.approx((0, 2000))
+    assert {"port_o1", "port_o2"} <= mesh.field_data.keys()
+
+
 @pytest.mark.parametrize("z_bounds", [(-1.5, 0.5), (-0.5, 0.1), (-2.5, 1.2)])
 def test_blanket_mesh_fills_padding_and_clips_each_vertical_band(
     tmp_path, blanket_pdk, z_bounds
