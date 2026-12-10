@@ -1,0 +1,62 @@
+{
+  "description": "Agreement tolerances for the ours-versus-paper table of the Baehr-Jones 2012 electrode (Step 10 of palace_bj2012_electrode_details.ipynb and the table of palace_bj2012_electrode.ipynb). Fixed BEFORE the new numbers of the table (loaded line and electro-optic bandwidth with the bulk-aluminum metal, electro-optic bandwidth with the fitted metal) were computed, and not changed afterwards. The tolerance is the same for both columns of ours.",
+  "written": "before the numbers of the table were read; see plan-mzm/NOTES_C.md, sub-step C1, for what the author already knew when writing it",
+  "columns": {
+    "nominal": "drawn geometry, bulk aluminum (3.77e7 S/m). The prediction: no parameter is fitted to the paper.",
+    "fit": "drawn geometry, effective conductivity 1.0e7 S/m. A FIT to the paper's metal-only resistance (4.9 kohm/m), not a prediction. Loaded-line and bandwidth values of this column inherit the fit."
+  },
+  "rule": "Relative error = |ours - paper| / |paper|. For a complex impedance it is the distance in the complex plane over |paper|. A quantity agrees when the error is at most its tolerance. A tolerance is 2 to 5 times the rounding or reading uncertainty of the paper's value (two digits for R, loss, C and n_RF; a figure read for the bandwidth), and never below 3 % (5 % for impedance, L and C, which depend on the figure-read geometry), because the model is a 2D shielded box with geometry read from a figure.",
+  "agreement": {
+    "metal_only_z0": {
+      "tolerance": 0.05,
+      "paper_key": "metal_only_line_10GHz.z0_real_ohm",
+      "rows": { "nominal": "fw-bulk-z0", "fit": "fw-eff-z0" }
+    },
+    "metal_only_alpha": {
+      "tolerance": 0.1,
+      "paper_key": "metal_only_line_10GHz.alpha_dB_per_cm",
+      "rows": { "nominal": "fw-bulk-alpha", "fit": "fw-eff-alpha" }
+    },
+    "metal_only_R": {
+      "tolerance": 0.1,
+      "paper_key": "metal_only_line_10GHz.r_kohm_per_m",
+      "rows": { "nominal": "fw-bulk-R", "fit": "fw-eff-R" }
+    },
+    "metal_only_L": {
+      "tolerance": 0.05,
+      "paper_key": "metal_only_line_10GHz.l_nH_per_m",
+      "rows": { "nominal": "fw-bulk-L", "fit": "fw-eff-L" }
+    },
+    "metal_only_C": {
+      "tolerance": 0.05,
+      "paper_key": "metal_only_line_10GHz.c_nF_per_m",
+      "rows": { "nominal": "fw-bulk-C", "fit": "fw-eff-C" }
+    },
+    "loaded_z0": {
+      "tolerance": 0.05,
+      "paper_key": "loaded_line_10GHz.z0_real_ohm",
+      "rows": { "nominal": "ll-bulk-z0", "fit": "ll-tcad-z0" }
+    },
+    "loaded_n_rf": {
+      "tolerance": 0.03,
+      "paper_key": "loaded_line_10GHz.n_rf",
+      "rows": { "nominal": "ll-bulk-n", "fit": "ll-tcad-n" }
+    },
+    "loaded_alpha": {
+      "tolerance": 0.05,
+      "paper_key": "loaded_line_10GHz.alpha_dB_per_cm",
+      "rows": { "nominal": "ll-bulk-alpha", "fit": "ll-tcad-alpha" }
+    },
+    "eo_f3db": {
+      "tolerance": 0.2,
+      "paper_key": "electro_optic.f_3dB_GHz",
+      "note": "The paper gives about 10 GHz, read from Fig. 3. 25 ohm termination per arm, response referenced to the voltage at the line input (the paper's 6 dB-of-loss rule).",
+      "rows": { "nominal": "eo-bulk-f3db", "fit": "eo-eff-f3db" }
+    }
+  },
+  "regression": {
+    "description": "Largest relative difference allowed between a stored row and the value the notebook recomputes (a change in femwell, gmsh or gsim that moves a stored number is caught).",
+    "default": 0.002,
+    "eo_f3db": 0.005
+  }
+}
