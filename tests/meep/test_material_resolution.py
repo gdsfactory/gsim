@@ -413,7 +413,7 @@ class TestResolveMaterialsWithDispersion:
 
 
 class TestResolveMaterialsCaseInsensitive:
-    """Override key matching must be case-insensitive (issue #163)."""
+    """Declared aliases and deprecated spellings still resolve."""
 
     def test_override_with_different_case_matches(self):
         """User set_material('sio2', ...) matches stack material 'SiO2'."""
@@ -442,19 +442,39 @@ class TestResolveMaterialsCaseInsensitive:
         assert "SiO2" in materials
         assert materials["SiO2"].epsilon_diag == pytest.approx([3.9, 3.9, 3.9])
 
-    def test_whitespace_in_used_name_matches_override_without_warning(self):
-        """A used name ' SiO2 ' matches override 'sio2' and does not warn."""
-        import warnings
-
+    def test_whitespace_in_used_name_matches_override_with_warning(self):
         overrides = {"sio2": MaterialProperties(permittivity=3.9)}
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
+        with pytest.warns(DeprecationWarning, match="case or whitespace"):
             materials = resolve_materials(
                 {" SiO2 "}, overrides=overrides, wavelength_um=1.55
             )
         assert len(materials) == 1
         (resolved,) = materials.values()
         assert resolved.epsilon_diag == pytest.approx([3.9, 3.9, 3.9])
+
+    @pytest.mark.parametrize(
+        "resolver", [resolve_materials, resolve_materials_with_dispersion]
+    )
+    def test_case_distinct_materials_keep_separate_overrides(self, resolver):
+        materials = resolver(
+            {"Polymer", "polymer"},
+            overrides={
+                "Polymer": MaterialProperties(permittivity=3.0),
+                "polymer": MaterialProperties(permittivity=4.0),
+            },
+            wavelength_um=1.55,
+        )
+        assert materials["Polymer"].epsilon_diag == pytest.approx([3.0] * 3)
+        assert materials["polymer"].epsilon_diag == pytest.approx([4.0] * 3)
+
+    def test_exact_override_beats_a_legacy_variant(self):
+        overrides = {
+            "Polymer": MaterialProperties(permittivity=3.0),
+            "POLYMER": MaterialProperties(permittivity=4.0),
+        }
+        with pytest.warns((DeprecationWarning, UserWarning)):
+            materials = resolve_materials({"Polymer"}, overrides=overrides)
+        assert materials["Polymer"].epsilon_diag == pytest.approx([3.0] * 3)
 
     def test_override_without_wavelength_legacy(self):
         """Case-insensitive override works in legacy (no wavelength) path."""

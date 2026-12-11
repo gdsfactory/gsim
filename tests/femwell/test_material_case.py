@@ -78,18 +78,28 @@ def test_stack_value_without_override(tmp_path):
     assert eps["core"].real == pytest.approx(STACK_EPS)
 
 
-@pytest.mark.parametrize("spelling", ["Polymer", "polymer", "POLYMER", "  polymer "])
-def test_override_reaches_layer_whatever_its_case(tmp_path, spelling):
+def test_exact_override_reaches_layer_without_warning(tmp_path):
     path = _two_region_mesh(tmp_path)
     with warnings.catch_warnings():
-        warnings.simplefilter("error")  # a matching override must not warn
+        warnings.simplefilter("error")
         eps = _eps(
             path,
+            _stack(),
+            overrides={"Polymer": MaterialProperties(permittivity=9.0)},
+        )
+    assert eps["core"].real == pytest.approx(9.0)
+    assert eps["clad"].real == pytest.approx(CLAD_EPS)
+
+
+@pytest.mark.parametrize("spelling", ["polymer", "POLYMER", "  polymer "])
+def test_legacy_override_reaches_layer_with_deprecation_warning(tmp_path, spelling):
+    with pytest.warns(DeprecationWarning, match="Use the exact name 'Polymer'"):
+        eps = _eps(
+            _two_region_mesh(tmp_path),
             _stack(),
             overrides={spelling: MaterialProperties(permittivity=9.0)},
         )
     assert eps["core"].real == pytest.approx(9.0)
-    assert eps["clad"].real == pytest.approx(CLAD_EPS)
 
 
 def test_override_reaches_layer_on_the_rf_path(tmp_path):
@@ -148,15 +158,29 @@ def test_exact_stack_key_wins_over_case_variant(
 def test_override_beats_exact_stack_key(tmp_path):
     path = _two_region_mesh(tmp_path)
     stack = _stack(extra={"polymer": {"permittivity": 4.0}})
-    eps = _eps(path, stack, overrides={"POLYMER": MaterialProperties(permittivity=9.0)})
+    eps = _eps(path, stack, overrides={"Polymer": MaterialProperties(permittivity=9.0)})
     assert eps["core"].real == pytest.approx(9.0)
 
 
-def test_whitespace_in_layer_material_matches_override(tmp_path):
-    """A layer material ' Polymer ' takes the override and does not warn."""
-    path = _two_region_mesh(tmp_path)
+def test_case_distinct_regions_keep_their_own_overrides(tmp_path):
+    stack = _stack()
+    stack.layers["clad"] = stack.layers["core"].model_copy(
+        update={"name": "clad", "material": "polymer"}
+    )
+    overrides = {
+        "Polymer": MaterialProperties(permittivity=5.0),
+        "polymer": MaterialProperties(permittivity=7.0),
+    }
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        eps = _eps(_two_region_mesh(tmp_path), stack, overrides=overrides)
+    assert eps == {"core": pytest.approx(5.0), "clad": pytest.approx(7.0)}
+
+
+def test_whitespace_in_layer_material_matches_override(tmp_path):
+    """A layer name with surrounding whitespace remains usable during migration."""
+    path = _two_region_mesh(tmp_path)
+    with pytest.warns(DeprecationWarning, match="case or whitespace"):
         eps = _eps(
             path,
             _stack(layer_material=" Polymer "),
@@ -173,9 +197,9 @@ def test_last_of_two_overrides_differing_in_case_wins(tmp_path, order):
         first: MaterialProperties(permittivity=5.0),
         last: MaterialProperties(permittivity=7.0),
     }
-    with pytest.warns(UserWarning, match="Duplicate material entries") as record:
+    with pytest.warns((UserWarning, DeprecationWarning)) as record:
         eps = _eps(path, _stack(), overrides=overrides)
-    assert len(record) == 1
+    assert sum("Duplicate material entries" in str(w.message) for w in record) == 1
     assert eps["core"].real == pytest.approx(7.0)
 
 
@@ -189,7 +213,7 @@ def test_unmatched_override_warns_once_with_available_names(tmp_path):
         )
     assert len(record) == 1
     message = str(record[0].message)
-    assert "alumnum" in message
+    assert "Alumnum" in message
     assert "Polymer" in message
     assert "clad" in message
     # Nothing was overridden.

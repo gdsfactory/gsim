@@ -48,7 +48,7 @@ from gsim.common.cross_section import parse_plane_spec
 from gsim.common.stack.materials import (
     MaterialProperties,
     ThermalProperties,
-    _get_ci,
+    _get_material_entry,
     get_material_properties,
     thermal_properties,
 )
@@ -832,12 +832,16 @@ class Simulation:
     def _optical_overrides(self, mesh: CrossSectionMesh) -> dict[str, Any]:
         """Material records carrying this run's optical overrides."""
         records: dict[str, Any] = {}
-        for material in set(mesh.region_material.values()):
-            override = self.materials.get(material)
+        region_names = set(mesh.region_material.values())
+        used_names = region_names | self._stack.materials.keys()
+        for material in region_names:
+            override = _get_material_entry(
+                self.materials.overrides, material, reserved=used_names
+            )
             if override is None:
                 continue
             props = override.properties()
-            base = _stack_record(material, self._stack)
+            base = _stack_record(material, self._stack, reserved=region_names)
             update: dict[str, Any] = dict(props)
             if "permittivity" in props:
                 # A given permittivity replaces the dispersion models.
@@ -988,14 +992,16 @@ class Simulation:
         return steady
 
 
-def _stack_record(material: str, stack: Any) -> MaterialProperties:
+def _stack_record(
+    material: str, stack: Any, *, reserved: set[str]
+) -> MaterialProperties:
     """The stack's record for a material, as the other material paths read it.
 
-    The stack entry (matched case-insensitively) when it is a valid
+    The stack entry when it is a valid
     :class:`MaterialProperties` record; otherwise -- no entry, or one that
     does not validate -- the database record, else an empty record.
     """
-    entry = _get_ci(stack.materials, material)
+    entry = _get_material_entry(stack.materials, material, reserved=reserved)
     if isinstance(entry, MaterialProperties):
         return entry
     if entry is not None:

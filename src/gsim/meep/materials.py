@@ -45,7 +45,7 @@ from gsim.common.stack.materials import (
     ResolvedMaterial,
     _as_list,
     _is_tensor,
-    _normalize_material_keys,
+    _resolve_material_overrides,
     get_material_properties,
     resolve_material_at_wavelength,
     should_enable_dispersion,
@@ -425,15 +425,12 @@ def resolve_materials(
     Returns:
         Dict mapping material name to MaterialData
     """
-    overrides = overrides or {}
-    normalized_overrides = _normalize_material_keys(
-        overrides, used_names=used_material_names, label="overrides"
-    )
+    bound_overrides = _resolve_material_overrides(overrides or {}, used_material_names)
     materials: dict[str, MaterialData] = {}
 
     for name in sorted(used_material_names):
-        if name.lower().strip() in normalized_overrides:
-            props = normalized_overrides[name.lower().strip()]
+        if name in bound_overrides:
+            props = bound_overrides[name]
             if wavelength_um is not None:
                 resolved = props.evaluate_at_wavelength(wavelength_um)
                 if resolved.behavior == "conductive":
@@ -539,10 +536,7 @@ def resolve_materials_with_dispersion(
     Returns:
         Dict mapping material name to MaterialData
     """
-    overrides = overrides or {}
-    normalized_overrides = _normalize_material_keys(
-        overrides, used_names=used_material_names, label="overrides"
-    )
+    bound_overrides = _resolve_material_overrides(overrides or {}, used_material_names)
     materials: dict[str, MaterialData] = {}
     force_dispersion = dispersion == "true"
     force_nodispersion = dispersion == "false"
@@ -551,8 +545,8 @@ def resolve_materials_with_dispersion(
         resolved: ResolvedMaterial | None
         props: MaterialProperties | None = None
 
-        if name.lower().strip() in normalized_overrides:
-            override_props = normalized_overrides[name.lower().strip()]
+        if name in bound_overrides:
+            override_props = bound_overrides[name]
             resolved = override_props.evaluate_at_wavelength(wavelength_um)
             props = override_props
         else:
@@ -596,8 +590,9 @@ def resolve_materials_with_dispersion(
             )
             continue
 
-        need_disp = should_enable_dispersion(
-            name, wavelength_um, bandwidth_um, threshold, overrides, overlay
+        need_disp = (
+            props is not None
+            and props.index_variation(wavelength_um, bandwidth_um) > threshold
         )
         if need_disp:
             materials[name] = _resolved_to_material_data(
@@ -630,12 +625,18 @@ def check_dispersion_needs(
     Returns:
         Dict mapping material name to whether dispersion is needed
     """
-    overrides = overrides or {}
+    bound_overrides = _resolve_material_overrides(overrides or {}, used_material_names)
     result: dict[str, bool] = {}
 
     for name in sorted(used_material_names):
-        result[name] = should_enable_dispersion(
-            name, wavelength_um, bandwidth_um, threshold, overrides, overlay
-        )
+        override = bound_overrides.get(name)
+        if override is not None:
+            result[name] = (
+                override.index_variation(wavelength_um, bandwidth_um) > threshold
+            )
+        else:
+            result[name] = should_enable_dispersion(
+                name, wavelength_um, bandwidth_um, threshold, overlay=overlay
+            )
 
     return result
